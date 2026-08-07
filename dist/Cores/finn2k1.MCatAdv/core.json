@@ -1,0 +1,36 @@
+{
+    "core": {
+        "magic": "APF_VER_1",
+        "metadata": {
+            "platform_ids": [
+                "mcatadv"
+            ],
+            "shortname": "MCatAdv",
+            "description": "Phase-0 scaffold: PLL, APF bridge, colour-bar test pattern. No game logic yet.",
+            "author": "finn2k1",
+            "url": "https://github.com/finn2k1/openFPGA-PocketWofl",
+            "version": "0.0.1-skeleton",
+            "date_release": "2026-08-07"
+        },
+        "framework": {
+            "target_product": "Analogue Pocket",
+            "version_required": "1.1",
+            "sleep_supported": false,
+            "dock": {
+                "supported": true,
+                "analog_output": false
+            },
+            "hardware": {
+                "link_port": false,
+                "cartridge_adapter": -1
+            }
+        },
+        "cores": [
+            {
+                "name": "default",
+                "id": 0,
+                "filename": "bitstream.rbf_r"
+            }
+        ]
+    }
+}

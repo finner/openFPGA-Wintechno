@@ -1,0 +1,17 @@
+{
+    "data": {
+        "magic": "APF_VER_1",
+        "data_slots": [
+            {
+                "name": "Game ROM",
+                "id": 1,
+                "required": false,
+                "parameters": "0x10A",
+                "extensions": ["rom"],
+                "filename": "game.rom",
+                "size_maximum": 26214400,
+                "address": "0x00000000"
+            }
+        ]
+    }
+}

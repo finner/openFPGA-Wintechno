@@ -1,0 +1,21 @@
+{
+    "input": {
+        "magic": "APF_VER_1",
+        "controllers": [
+            {
+                "type": "default",
+                "mappings": [
+                    {"id": "joypad.up", "name": "Up", "key": "pad_btn_up"},
+                    {"id": "joypad.down", "name": "Down", "key": "pad_btn_down"},
+                    {"id": "joypad.left", "name": "Left", "key": "pad_btn_left"},
+                    {"id": "joypad.right", "name": "Right", "key": "pad_btn_right"},
+                    {"id": "button_a", "name": "Button 1 / Fire", "key": "pad_btn_a"},
+                    {"id": "button_b", "name": "Button 2 / Jump", "key": "pad_btn_b"},
+                    {"id": "button_x", "name": "Button 3", "key": "pad_btn_x"},
+                    {"id": "button_select", "name": "Coin", "key": "pad_btn_select"},
+                    {"id": "button_start", "name": "Start", "key": "pad_btn_start"}
+                ]
+            }
+        ]
+    }
+}
