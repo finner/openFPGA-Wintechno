@@ -1,4 +1,34 @@
 `timescale 1ns/10ps
+// MANUALLY EDITED 2026-08-10 (normally MegaWizard-generated, DO NOT regenerate via
+// the IP wizard without preserving this change): outclk_0 (clk_sys) and outclk_3
+// (clk_sdram) raised from 64MHz to 80MHz. This entire PLL was a Wolf-unit bring-up
+// placeholder, explicitly documented in core_top.sv as "will be regenerated...once
+// video timing is pinned down" -- that regeneration never happened, so mcatadv had
+// been running its main system clock 20% slower than every timing calculation in
+// this codebase assumed (comments throughout reference "~80MHz", "WDOG_TIMEOUT ...
+// ~1s @ 80MHz", etc.) -- real measured value was 64MHz per Quartus's own build log
+// ("Parameter output_clock_frequency0 = 64.000000 MHz"). This under-budget CRAM
+// bandwidth was a likely contributor to tile0/tile1/sprite CRAM contention issues
+// this session. outclk_3 (clk_sdram, the physical SDRAM clock pin via DDIO forward)
+// MUST stay frequency-matched to outclk_0 -- only phase-shifted, per the SDRAM
+// interfacing convention this project inherited from Wolf-unit -- so it was raised
+// in lockstep; phase_shift3 recomputed proportionally (was 11719ps = 0.75 x the old
+// 15625ps/64MHz period, now 9375ps = 0.75 x the new 12500ps/80MHz period) to
+// preserve the same 270-degree phase relationship. outclk_1/outclk_2 (clk_pix /
+// clk_pix_90, both 8MHz) deliberately left untouched -- video timing was already
+// tuned and confirmed working this session, no reason to touch it here.
+//
+// NOT addressed by this change: sdram_stock.sv's own refresh-timing constants
+// (cycles_per_refresh=780, sdram_startup_cycles=12100) were themselves designed
+// for a ~96-100MHz clk_sys (see that file's own port comment) -- they've been
+// running under-budget the ENTIRE project (currently ~12.2us real refresh interval
+// at 64MHz vs. the ~7.8us JEDEC-standard interval that count was sized for), and
+// remain under-budget even after this 80MHz bump (~9.75us, still short of 100MHz's
+// target). Real SDRAM chips typically have some margin beyond strict spec, which is
+// likely why this hasn't visibly manifested as corruption -- but it's a real,
+// pre-existing latent risk, deliberately left unaddressed here (explicit user
+// decision, given the stakes of touching the module behind all CPU memory) in favor
+// of a dedicated, careful pass in a future session.
 module  mf_pllbase_0002(
 
 	// interface 'refclk'

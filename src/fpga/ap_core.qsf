@@ -291,12 +291,19 @@ set_global_assignment -name DEVICE_FILTER_PACKAGE FBGA
 set_global_assignment -name DEVICE_FILTER_PIN_COUNT 484
 set_global_assignment -name DEVICE_FILTER_SPEED_GRADE 8
 set_global_assignment -name TOP_LEVEL_ENTITY apf_top
-set_global_assignment -name SAFE_STATE_MACHINE ON
-set_global_assignment -name ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP ON
 set_global_assignment -name SYNTH_PROTECT_SDC_CONSTRAINT ON
-set_global_assignment -name PRE_MAPPING_RESYNTHESIS ON
 set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED
 set_global_assignment -name MUX_RESTRUCTURE OFF
+# ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP / PRE_MAPPING_RESYNTHESIS re-enabled: these
+# aren't just QoR polish for fx68k -- without them the huge case-statement microcode
+# decoder synthesizes to 277,612 combinational blocks (vs the 5CEBA4's 36,960 total),
+# ~7.5x overflow, confirmed by a real Fitter run. They previously pushed quartus_map
+# to ~7.2GB against Docker's OLD 7.75GB ceiling; now that the ceiling is 11.67GB,
+# re-enabling them is the right next experiment. SAFE_STATE_MACHINE stays off (that
+# one really is pure QoR, no fit-correctness dependency observed).
+set_global_assignment -name ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP ON
+set_global_assignment -name PRE_MAPPING_RESYNTHESIS ON
+set_global_assignment -name SAFE_STATE_MACHINE OFF
 
 # Fitter Assignments
 # ==================
@@ -308,10 +315,16 @@ set_global_assignment -name ACTIVE_SERIAL_CLOCK FREQ_100MHZ
 set_global_assignment -name ROUTER_CLOCKING_TOPOLOGY_ANALYSIS ON
 set_global_assignment -name ECO_OPTIMIZE_TIMING ON
 set_global_assignment -name PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION ON
-set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON
-set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON
-set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON
-set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
+# Physical synthesis (post-placement iterative retiming/resynthesis) disabled for
+# Phase-2 bring-up: with the placeholder 80MHz clk_sys these passes looped reporting
+# "estimated slack improvement of 0 ps" indefinitely, chasing timing the design didn't
+# need. Now that clk_sys is a real 64MHz (4x fx68k's 16MHz effective rate, see
+# mf_pllbase_0002.v), timing closure should be far easier without these; re-enable
+# once there's an actual QoR reason to (tight fit, marginal timing on real silicon).
+set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC OFF
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION OFF
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF
+set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING OFF
 set_global_assignment -name FITTER_EFFORT "AUTO FIT"
 set_global_assignment -name ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION ON
 
@@ -738,18 +751,37 @@ set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
 # ---------------------------
 set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
 
-# Phase-0 skeleton: PLL + APF bridge + colour-bar test pattern only.
-# No CPU / tilemap / sprite / sound RTL yet (see mcatadv/docs/BRINGUP.md).
+# Phase-2: PLL + APF bridge + 68000 (fx68k) + mcatadv memory map/work RAM +
+# SDRAM-backed program ROM. Colour-bar test pattern still stands in for real
+# video. No Z80/tilemap/sprite/sound RTL yet (see mcatadv/docs/BRINGUP.md).
 set_global_assignment -name SYSTEMVERILOG_FILE core/core_top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/data_unloader.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/sync_fifo.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/sound_i2s.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/data_loader.sv
+set_global_assignment -name VERILOG_FILE core/core_bridge_cmd.v
+set_global_assignment -name SDC_FILE core/core_constraints.sdc
+
+# CPU core (vendored, GPL-3 -- see core/rtl/cpu/fx68k/LICENSE)
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/cpu/fx68k/fx68k.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/cpu/fx68k/fx68kAlu.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/cpu/fx68k/uaddrPla.sv
+
+# mcatadv memory system
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_top.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_mem.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_diag_overlay.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_dpram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_tile_render.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_sprite_render.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/sdram/sdram_stock.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/sdram/yunit_sdram_adapter.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mem/psram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mem/mcatadv_cram_top.sv
+
 set_global_assignment -name QIP_FILE apf/apf.qip
 set_global_assignment -name QIP_FILE apf/mf_ddio_bidir_12.qip
 set_global_assignment -name QIP_FILE core/pin_ddio_clk.qip
-set_global_assignment -name VERILOG_FILE core/core_bridge_cmd.v
-set_global_assignment -name SDC_FILE core/core_constraints.sdc
 set_global_assignment -name QIP_FILE core/mf_pllbase.qip
 set_global_assignment -name SIP_FILE core/mf_pllbase.sip
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top

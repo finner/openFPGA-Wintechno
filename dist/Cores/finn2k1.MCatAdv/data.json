@@ -5,7 +5,7 @@
             {
                 "name": "Game ROM",
                 "id": 1,
-                "required": false,
+                "required": true,
                 "parameters": "0x10A",
                 "extensions": ["rom"],
                 "filename": "game.rom",

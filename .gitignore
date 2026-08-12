@@ -23,3 +23,5 @@ src/fpga/apf/build_id.mif
 *.rom
 *.zip
 ._*
+tmp_shots/
+sim/work/

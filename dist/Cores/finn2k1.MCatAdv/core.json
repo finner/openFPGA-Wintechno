@@ -6,11 +6,11 @@
                 "mcatadv"
             ],
             "shortname": "MCatAdv",
-            "description": "Phase-0 scaffold: PLL, APF bridge, colour-bar test pattern. No game logic yet.",
+            "description": "Magical Cat Adventure (Wintechno LINDA) — 68000, tilemaps, sprites. Alpha: playable graphics, no sound.",
             "author": "finn2k1",
-            "url": "https://github.com/finn2k1/openFPGA-PocketWofl",
-            "version": "0.0.1-skeleton",
-            "date_release": "2026-08-07"
+            "url": "https://github.com/finner/openFPGA-Wintechno",
+            "version": "0.3.0-alpha.12",
+            "date_release": "2026-08-12"
         },
         "framework": {
             "target_product": "Analogue Pocket",
