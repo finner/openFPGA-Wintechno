@@ -87,11 +87,10 @@ module mcatadv_sprite_render #(
   parameter int SPRITE_CAP = 1536,
   // CRAM offset of packed spr.rom within CRAM1 (SPR is alone on that chip, local 0).
   parameter logic [22:0] GFX_LOCAL_BASE = 23'h000000,
-  // Bandwidth safety net: sprites now have a dedicated CRAM1 port (tiles stay on
-  // CRAM0), so this no longer has to share a scanline with tile fetch. Still caps
-  // worst-case reads per line (~5060 clk_sys cycles / ~30 cycles per PSRAM read ≈
-  // 160) so a pathological sprite list cannot starve itself mid-line forever.
-  parameter int SPR_LINE_BUDGET = 160
+  // Bandwidth safety net: sprites own CRAM1. Cap still bounds pathological lists;
+  // raised from 160 — with dedicated PSRAM, more reads/line fit and mid-line drops
+  // (esp. tall/high sprites) are less likely.
+  parameter int SPR_LINE_BUDGET = 240
 ) (
   input  logic         clk_sys,
   input  logic         rst,
@@ -270,14 +269,44 @@ module mcatadv_sprite_render #(
   assign dbg_global_x = global_x;
   assign dbg_global_y = global_y;
 
-  // ---- shadow line counter, same frame_start-resync pattern as mcatadv_tile_render
-  // (see that module's comment for why this must be the true active-video start, not
-  // vblank's own start). Buffer-copy / spritebank still use vblank_pulse above.
-  logic [9:0] fetch_line;
+  // ---- shadow display-line counter + 1-line sprite prefetch ----
+  // Root cause of top-of-screen sprite clip: we used to START rendering row N at
+  // the same instant row N began displaying. The linebuf only became ready later
+  // (or never, if the scan overran and was preempted), so the top of the frame
+  // showed a stale/empty sprite bank — heads/wasps vanishing near y=0.
+  //
+  // Fix: render row N during the previous line (and prefetch row 0 in late
+  // blanking) so ready_bank is committed before that row's disp_col==0 latch.
+  localparam int V_BLANK = (V_ACT == 224) ? 65 : 65; // V_FP+V_SYNC+V_BP for Pocket timing
+  localparam int PREFETCH_AT = V_BLANK - 3;          // ~3 lines before vc==0
+
+  logic [9:0] disp_line;       // last display row that started (0 after frame_start)
+  logic [7:0] blank_line_cnt;  // line_starts since vblank_pulse
+
+  // At line_start of display row D, kick render of D+1 (already finished D in the
+  // previous period / blanking prefetch). Prefetch D=0 in late blanking.
+  wire [9:0] display_row_now = frame_start_pulse ? 10'd0 : (disp_line + 10'd1);
+  wire        prefetch_kick  = line_start_pulse && (blank_line_cnt == PREFETCH_AT[7:0]);
+  wire [9:0]  fetch_row      = prefetch_kick ? 10'd0 : (display_row_now + 10'd1);
+  wire        kick_now       =
+      prefetch_kick ||
+      (line_start_pulse && (fetch_row < V_ACT[9:0]));
+
   always_ff @(posedge clk_sys) begin
-    if (rst) fetch_line <= 10'd0;
-    else if (frame_start_pulse) fetch_line <= 10'd0;
-    else if (line_start_pulse && (fetch_line < V_ACT[9:0])) fetch_line <= fetch_line + 10'd1;
+    if (rst) begin
+      disp_line      <= 10'd0;
+      blank_line_cnt <= 8'd0;
+    end else if (vblank_pulse) begin
+      blank_line_cnt <= 8'd0;
+    end else if (line_start_pulse) begin
+      if (frame_start_pulse)
+        disp_line <= 10'd0;
+      else if (disp_line < V_ACT[9:0])
+        disp_line <= disp_line + 10'd1;
+
+      if (blank_line_cnt != 8'hFF)
+        blank_line_cnt <= blank_line_cnt + 8'd1;
+    end
   end
 
   // ---- line buffer (double-buffered, same commit model as tile1 USE_LINE_BUFFER)
@@ -342,6 +371,11 @@ module mcatadv_sprite_render #(
   logic [11:0] prescan_waddr;
   logic [63:0] prescan_wdata;
 
+  // Combinational decode of the word3 currently on scan_rd_data (P_CHECK cycle).
+  wire signed [10:0] chk_y = $signed({scan_rd_data[9], scan_rd_data[9:0]});
+  wire [7:0]         chk_h = {scan_rd_data[15:12], 4'h0};
+  wire signed [16:0] chk_world_y = 17'(chk_y) - global_y;
+
   always_ff @(posedge clk_sys) begin
     if (prescan_we) active_entry[prescan_waddr] <= prescan_wdata;
   end
@@ -397,7 +431,15 @@ module mcatadv_sprite_render #(
           // -- not a convention we invented). Cap silently drops any further entries
           // once SPRITE_CAP real ones are already cached (lowest-priority/lowest-
           // address ones, since discovery order is highest-address first).
-          if (scan_rd_data != pw0 && active_count_next != SPRITE_CAP[11:0]) begin
+          //
+          // Also skip vertically off-screen sprites (top >= V_ACT or bottom <= 0).
+          // Caching those only burns per-line scan time and was a major cause of
+          // missing the line deadline for high-Y (top-of-screen) sprites.
+          if (scan_rd_data != pw0
+              && active_count_next != SPRITE_CAP[11:0]
+              && chk_h != 8'h0
+              && chk_world_y < 17'(V_ACT)
+              && (chk_world_y + 17'(chk_h)) > 17'sd0) begin
             prescan_we        <= 1'b1;
             prescan_waddr     <= active_count_next;
             prescan_wdata     <= {pw0, pw1, pw2, scan_rd_data};
@@ -407,7 +449,7 @@ module mcatadv_sprite_render #(
             dbg_last_entry_w1 <= pw1;
             dbg_last_entry_w2 <= pw2;
             dbg_last_entry_w3 <= scan_rd_data;
-          end else if (scan_rd_data != pw0) begin
+          end else if (scan_rd_data != pw0 && active_count_next == SPRITE_CAP[11:0]) begin
             // Real (non-blank) entry found, but the cache was already full this
             // frame -- silently dropped by the line above. See dbg_cap_drop_count
             // port comment.
@@ -511,8 +553,10 @@ module mcatadv_sprite_render #(
 
       unique case (sstate)
         S_IDLE: begin
-          if (line_start_pulse && (fetch_line < V_ACT[9:0])) begin
-            fetch_row_latched <= fetch_line;
+          // Kick off / preempt on every active line_start (same as tile_render).
+          // Must use fetch_row (0 on frame_start), not the pre-edge fetch_line==224.
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
             mask_clear_idx    <= 9'd0;
             line_cram_reads   <= 8'd0;
             sstate            <= S_CLEAR_MASK;
@@ -520,15 +564,24 @@ module mcatadv_sprite_render #(
         end
 
         S_CLEAR_MASK: begin
-          if (wr_bank)
-            linebuf1[mask_clear_idx[8:0]] <= 25'h0;
-          else
-            linebuf0[mask_clear_idx[8:0]] <= 25'h0;
-          if (mask_clear_idx == 9'd319) begin
-            entry_idx <= 12'd0;
-            sstate    <= S_ENTRY_FETCH;
+          // Stay locked to the display raster: if the previous line overrun, abandon
+          // it and start the new row (incomplete sprite line beats permanent desync).
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            // stay in S_CLEAR_MASK
           end else begin
-            mask_clear_idx <= mask_clear_idx + 9'd1;
+            if (wr_bank)
+              linebuf1[mask_clear_idx[8:0]] <= 25'h0;
+            else
+              linebuf0[mask_clear_idx[8:0]] <= 25'h0;
+            if (mask_clear_idx == 9'd319) begin
+              entry_idx <= 12'd0;
+              sstate    <= S_ENTRY_FETCH;
+            end else begin
+              mask_clear_idx <= mask_clear_idx + 9'd1;
+            end
           end
         end
 
@@ -537,7 +590,12 @@ module mcatadv_sprite_render #(
         // list in discovery order (already highest-priority first), no address math
         // or CRAM-style multi-word read needed here anymore.
         S_ENTRY_FETCH: begin
-          if (entry_idx == active_count) begin
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else if (entry_idx == active_count) begin
             ready_bank <= wr_bank;
             wr_bank    <= ~wr_bank;
             sstate     <= S_IDLE;
@@ -546,20 +604,32 @@ module mcatadv_sprite_render #(
         // No w3==w0 recheck needed here -- active_entry[] only ever contains entries
         // the prescan already confirmed real.
         S_DECODE: begin
-          s_pen    <= w0[13:8];
-          s_flipx  <= w0[7];
-          s_flipy  <= w0[6];
-          s_tileno <= w1;
-          s_width  <= {w2[15:12], 4'h0};
-          s_x      <= $signed({w2[9], w2[9:0]}); // sign-extend 10->11 bits
-          s_height <= {w3[15:12], 4'h0};
-          s_y      <= $signed({w3[9], w3[9:0]});
-          sstate   <= S_ROW_CALC;
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else begin
+            s_pen    <= w0[13:8];
+            s_flipx  <= w0[7];
+            s_flipy  <= w0[6];
+            s_tileno <= w1;
+            s_width  <= {w2[15:12], 4'h0};
+            s_x      <= $signed({w2[9], w2[9:0]}); // sign-extend 10->11 bits
+            s_height <= {w3[15:12], 4'h0};
+            s_y      <= $signed({w3[9], w3[9:0]});
+            sstate   <= S_ROW_CALC;
+          end
         end
 
         // rel_y = fetch_line - (y-global_y); row = flipy ? height-1-rel_y : rel_y.
         S_ROW_CALC: begin
-          if (s_height == 8'h0 || s_width == 8'h0) begin
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else if (s_height == 8'h0 || s_width == 8'h0) begin
             sstate <= S_NEXT_ENTRY;
           end else begin
             dbg_size_nonzero_count <= dbg_size_nonzero_count + 16'd1;
@@ -576,13 +646,18 @@ module mcatadv_sprite_render #(
         end
 
         S_GFX_REQ: begin
-          // SPR_LINE_BUDGET gate: once this scanline has already issued the max
-          // allowed CRAM reads, skip the fetch entirely for every remaining column
-          // of every remaining entry this line (renders as transparent -- no worse
-          // visually than genuinely reading pen==0, and bounds worst-case CRAM
-          // contention with tile0/tile1 to a known constant instead of scaling with
-          // however many/wide real sprites happen to be active this frame).
-          if (line_cram_reads >= SPR_LINE_BUDGET[7:0]) begin
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else if (line_cram_reads >= SPR_LINE_BUDGET[7:0]) begin
+            // SPR_LINE_BUDGET gate: once this scanline has already issued the max
+            // allowed CRAM reads, skip the fetch entirely for every remaining column
+            // of every remaining entry this line (renders as transparent -- no worse
+            // visually than genuinely reading pen==0, and bounds worst-case CRAM
+            // contention with tile0/tile1 to a known constant instead of scaling with
+            // however many/wide real sprites happen to be active this frame).
             dbg_budget_skip_count <= dbg_budget_skip_count + 24'd1;
             sstate <= S_NEXT_COL;
           end else begin
@@ -610,30 +685,62 @@ module mcatadv_sprite_render #(
           end
         end
         S_GFX_WAIT: begin
-          if (gfx_rd_ack) begin
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            gfx_rd_req        <= 1'b0;
+            sstate            <= S_CLEAR_MASK;
+          end else if (gfx_rd_ack) begin
             gfx_word <= gfx_rd_data;
             sstate   <= S_PAL_ADDR;
           end
         end
         S_PAL_ADDR: begin
-          px_nibble   <= px_nibble_sel;
-          pal_rd_addr <= {s_pen, 4'h0} + {8'h0, px_nibble_sel};
-          sstate      <= S_PAL_RD;
-        end
-        S_PAL_RD: sstate <= S_PAL_WRITE; // one cycle for pal_rd_data to settle
-        S_PAL_WRITE: begin
-          if (drawx_valid) dbg_col_valid_count <= dbg_col_valid_count + 16'd1;
-          if (drawx_valid && px_nibble != 4'h0) begin
-            lb_waddr <= drawxpos;
-            lb_wdata <= {1'b1, pal_r8, pal_g8, pal_b8};
-            lb_we    <= 1'b1;
-            dbg_heartbeat <= dbg_heartbeat + 16'd1;
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else begin
+            px_nibble   <= px_nibble_sel;
+            pal_rd_addr <= {s_pen, 4'h0} + {8'h0, px_nibble_sel};
+            sstate      <= S_PAL_RD;
           end
-          sstate <= S_NEXT_COL;
+        end
+        S_PAL_RD: begin
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else sstate <= S_PAL_WRITE; // one cycle for pal_rd_data to settle
+        end
+        S_PAL_WRITE: begin
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else begin
+            if (drawx_valid) dbg_col_valid_count <= dbg_col_valid_count + 16'd1;
+            if (drawx_valid && px_nibble != 4'h0) begin
+              lb_waddr <= drawxpos;
+              lb_wdata <= {1'b1, pal_r8, pal_g8, pal_b8};
+              lb_we    <= 1'b1;
+              dbg_heartbeat <= dbg_heartbeat + 16'd1;
+            end
+            sstate <= S_NEXT_COL;
+          end
         end
 
         S_NEXT_COL: begin
-          if ({1'h0, col} == {1'h0, s_width} - 9'd1) sstate <= S_NEXT_ENTRY;
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else if ({1'h0, col} == {1'h0, s_width} - 9'd1) sstate <= S_NEXT_ENTRY;
           else begin
             col    <= col + 9'd1;
             sstate <= S_GFX_REQ;
@@ -641,8 +748,15 @@ module mcatadv_sprite_render #(
         end
 
         S_NEXT_ENTRY: begin
-          entry_idx <= entry_idx + 12'd1;
-          sstate    <= S_ENTRY_FETCH;
+          if (kick_now) begin
+            fetch_row_latched <= fetch_row;
+            mask_clear_idx    <= 9'd0;
+            line_cram_reads   <= 8'd0;
+            sstate            <= S_CLEAR_MASK;
+          end else begin
+            entry_idx <= entry_idx + 12'd1;
+            sstate    <= S_ENTRY_FETCH;
+          end
         end
 
         default: sstate <= S_IDLE;

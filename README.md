@@ -2,7 +2,7 @@
 
 Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure* / *Catt* (1993) and *Nostradamus* (Face, 1993). Reference: [MAME `mcatadv.cpp`](https://github.com/mamedev/mame/blob/master/src/mame/misc/mcatadv.cpp).
 
-**Core version:** `0.3.0-alpha.12` (2026-08-12)
+**Core version:** `0.3.0-alpha.16` (2026-08-12)
 
 ## Status
 
@@ -10,14 +10,13 @@ Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure
 |-----------|--------|
 | 68000 (fx68k) + program ROM in SDRAM | Working — boots, runs levels |
 | Tilemaps (038-style) + sprites + palette | Partial — gameplay visible, some glitches |
-| BG1 lineram / rowselect (title papyrus panel) | In progress |
+| BG1 lineram / rowselect (title papyrus panel) | Disabled (causes post-title black) |
 | Z80 + YM2610 sound | Not implemented (silent) |
 | Pocket I2S | Wired, outputs silence |
 
-### Known issues (0.3.0-alpha.12)
+### Known issues (0.3.0-alpha.16)
 
-- Cat **head** can disappear when jumping (multi-part sprite layering — fix in progress)
-- **Forest of Charms** beige papyrus title panel may be missing (BG1 rowselect)
+- **Forest of Charms** beige papyrus / jungle BG incomplete (BG1 lineram disabled — enabling it blacks out after the title)
 - Minor tile seams / scroll glitches during gameplay
 - No sound
 
@@ -43,9 +42,10 @@ After building, copy `dist/` to the Pocket SD card root (or only `Cores/finn2k1.
 ## Install
 
 1. Copy `dist/Cores/finn2k1.MCatAdv/` to the SD card under `Cores/`.
-2. Place a packed `game.rom` on the SD card (see `data.json` / ROM builder script). **ROM not included.**
-3. Eject SD, open Analogue Pocket → openFPGA → **Magical Cat Adventure** (or **MCatAdv**).
-4. If you updated the bitstream, switch to another core and back (or power-cycle) so the Pocket reloads it.
+2. Copy `dist/Assets/mcatadv/finn2k1.MCatAdv/` (instance JSON + `game.rom`) under `Assets/mcatadv/`. **ROM not included in git.**
+3. Copy `dist/Platforms/mcatadv.json` under `Platforms/` if needed.
+4. Eject SD, open Analogue Pocket → openFPGA → **Magical Cat Adventure** → **Magical Cat Adventure (World)**.
+5. If you updated the bitstream, switch to another core and back (or power-cycle) so the Pocket reloads it.
 
 ## Controls
 

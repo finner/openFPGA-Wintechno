@@ -763,144 +763,13 @@ wire line_start_pulse = line_start_sys & ~line_start_sys_d;
 
 wire [7:0] tile0_r, tile0_g, tile0_b;
 
-// Pipeline composited game video (replaces the accidental delay the diag overlay
-// used to add on the output path -- stabilizes pixels without needing overlay on).
+// Pipeline composited game video one clk_pix beat (timing hygiene).
 reg [7:0] game_r, game_g, game_b;
 always @(posedge clk_pix) begin
   game_r <= tile0_r;
   game_g <= tile0_g;
   game_b <= tile0_b;
 end
-
-// ---- debug signals, crossed into clk_pix so the on-screen overlay can show them ----
-// (See mcatadv_diag_overlay.sv -- Wolf-unit's own answer to "no bridge-read tool
-// available, the screen IS the debugger".)
-wire        pll_locked_pix, reset_core_pix, cpu_alive_pix;
-wire [24:0] rom_bytes_pix;
-wire [31:0] fetch_count_pix;
-wire [31:0] fetch1_info_pix, fetch2_info_pix, fetch3_info_pix;
-wire [31:0] fetch4_info_pix, fetch5_info_pix, fetch6_info_pix, fetch7_info_pix;
-synch_3               pll_locked_pix_cdc  (pll_core_locked,  pll_locked_pix,  clk_pix);
-synch_3               reset_core_pix_cdc  (reset_core,       reset_core_pix,  clk_pix);
-synch_3               cpu_alive_pix_cdc   (dbg_cpu_alive,    cpu_alive_pix,   clk_pix);
-synch_3 #(.WIDTH(32)) fetch_count_pix_cdc (dbg_fetch_count,  fetch_count_pix, clk_pix);
-// Tile renderer's write/CRAM/palette pipeline is now proven correct (real gfx bytes
-// fetched, real address computed, palette lookup confirmed reading genuine
-// uninitialized 0x0000, downstream video path confirmed with a gradient test) --
-// rows 0-2 now investigate why the CPU hasn't progressed far enough into its own
-// boot sequence to write real VRAM/palette data yet: min/max fetched PC since reset
-// tells apart "stuck in a tight polling loop at a fixed address" from "still making
-// genuine forward progress through a wider program region".
-// Row0: last fetched program address (live -- moves if forward progress, holds if
-// looping over a small range). eab (and therefore dbg_last_fetch_pc/pc_min/pc_max)
-// is a WORD address -- the 68000 has no A0 pin, byte lane selection is via UDS/LDS
-// instead -- so these need <<1 to show the BYTE address that matches ROM-offset
-// disassembly. Previously displayed raw/unshifted, which read as exactly half the
-// real byte address (0x1B7 shown -> actually byte 0x36E) and caused real confusion
-// about where the CPU had actually gotten to.
-synch_3 #(.WIDTH(25)) rom_bytes_pix_cdc (
-  {1'h0, dbg_last_fetch_pc, 1'b0}, rom_bytes_pix, clk_pix
-);
-// Rows 1-6 repurposed for sprite-renderer debug: CPU health (row0/row7, min/max PC,
-// bus activity) already thoroughly confirmed healthy in prior tests, not urgently
-// needed right now. Two real bugs already fixed in the sprite pipeline (gfx_rd_addr/
-// gfx_rd_req timing, the CRAM arbiter's extra latency) yet a real sprite (confirmed
-// missing by the user -- a "demon" character on the night-sky story screen) still
-// never shows up. These pin down exactly which stage is or isn't happening instead
-// of guessing a third time.
-// Row1: tile1 (BG1) LIVE fstate (upper nibble) / pixel-write heartbeat (lower 16
-// bits). The first (frozen/one-shot-captured) dbg_tile1_fstate came back stuck at 0
-// -- turned out to be a measurement artifact, not real: that capture only ever
-// fires inside F_PAL_WRITE, which tile1 (heartbeat==0) never reaches, so it just
-// sits at its reset value forever. This live version updates continuously instead
-// -- expect some visual flicker from the naive CDC (see its port comment), but it
-// should still be readable which single state it's stuck in across a few samples.
-// State encoding: 0=IDLE 1=VRAM_ADDR_HI 2=VRAM_ADDR_LO 3=VRAM_CAP_HI 4=VRAM_CAP_LO
-// 5=GFX_SETUP 6=GFX_ADDR 7=GFX_REQ0 8=GFX_WAIT0 9=GFX_REQ1 10=GFX_WAIT1 11=PAL_ADDR
-// 12=PAL_RD 13=PAL_WRITE 14=NEXT_PIXEL 15=NEXT_COL.
-synch_3 #(.WIDTH(32)) fetch1_pix_cdc ({12'h0, dbg_tile1_fstate_live, dbg_tile1_heartbeat}, fetch1_info_pix, clk_pix);
-// Row2: sprite cache-drop count (upper 16 bits) / live active_count this frame
-// (lower 9 bits of the 16). min_world_y==max_world_y==256 has now been observed in
-// EVERY reading, attract mode and real gameplay alike -- suspiciously constant for
-// genuinely different game states, pointing at the SPRITE_CAP=256 concurrent-entry
-// cache silently dropping real entries (scan is highest-address-first, so a
-// systematically full cache would always miss whatever's at the LOW-address end,
-// exactly where a player character sprite conventionally lives) rather than a
-// decode bug. If cap_drop_count is climbing and active_count sits at exactly 256
-// every frame, that's confirmed -- the fix is raising SPRITE_CAP.
-synch_3 #(.WIDTH(32)) fetch2_pix_cdc ({dbg_spr_cap_drop_count, 4'h0, dbg_spr_active_count}, fetch2_info_pix, clk_pix);
-// Row3: tile0 heartbeat (upper 16 bits, every pixel write regardless of opacity) /
-// tile0 opaque_count (lower 16 bits, only cur_nibble!=0 writes). User reports the
-// picture is "mostly black, briefly flickering to real graphics" and specifically
-// correlates with pressing RIGHT on the d-pad (points at X-scroll's coarse 8-pixel
-// wraparound). If opaque_count stays near 0 while heartbeat climbs normally, real
-// gfx data is reading as transparent (pen 0) almost all the time despite the fetch
-// pipeline completing on schedule every line (deadline_miss already confirmed 0).
-synch_3 #(.WIDTH(32)) fetch3_pix_cdc ({dbg_tile_heartbeat, dbg_tile0_opaque_count}, fetch3_info_pix, clk_pix);
-// Row0 (overlay's 1st row, fed via fetch4): watch-column plain VISIT counters --
-// visit_count_a (upper 16 bits, gfx_col==5) / visit_count_b (lower 16 bits,
-// gfx_col==25). blackout_frame_count already answered (flat ~300-ish, just normal
-// boot-time delay, not a real runtime blackout) -- deprioritized. Column A's
-// addr_changed/word_changed (Row2) reading a surprising flat 0/0 needs this to tell
-// apart "F_GFX_REQ0 never reached with gfx_col==5" (visit_count_a stays 0 too, a
-// real state-machine stall/skip) from "reached constantly but address never
-// differs" (visit_count_a climbs normally while addr_changed_a stays 0).
-// Row0: tile0 deadline_miss (hi16) / fetch heartbeat low16 — if miss climbs and
-// picture is vertical bars, fetch isn't finishing lines in time.
-synch_3 #(.WIDTH(32)) fetch4_pix_cdc (
-  {dbg_tile0_deadline_miss_count, dbg_tile_heartbeat}, fetch4_info_pix, clk_pix
-);
-// Row1: lineram enables + world Y diagnostic.
-//   [27] rowscroll_en raw (vregs0 bit14)
-//   [26] rowselect_en raw (vregs1 bit14)
-//   [25] rowscroll_en effective (after FORCE_GLOBAL_SCROLL bypass)
-//   [24] rowselect_en effective
-//   [23] FORCE_GLOBAL_SCROLL (1=this build bypasses lineram)
-//   [22:14] eff_row latched at line fetch (world pixel Y)
-//   [13:4] fetch_row_latched (screen row being rendered)
-synch_3 #(.WIDTH(32)) fetch5_pix_cdc (
-  {dbg_tile0_rowscroll_en_raw, dbg_tile0_rowselect_en_raw,
-   dbg_tile0_rowscroll_en, dbg_tile0_rowselect_en,
-   1'b1,  // FORCE_GLOBAL_SCROLL=1 (lineram bypassed for stable fetch)
-   1'b0, dbg_tile0_eff_row_latched, dbg_tile0_fetch_row_latched},
-  fetch5_info_pix, clk_pix
-);
-// Row2 (overlay's 3rd row, fed via fetch6): "stuck column" watch A (fixed
-// gfx_col=5) -- addr_changed_count (upper 16 bits) / word_changed_count (lower 16
-// bits). req_pending_overwrite_count already confirmed a hard 0 on real hardware
-// (request-overwrite race ruled out) -- deprioritized in favor of this more direct
-// test. If addr_changed keeps climbing (the requested CRAM address DOES vary every
-// scanline, as it should) while word_changed stays flat/low, that's conclusive
-// proof the CRAM/PSRAM read path is returning STALE data for genuinely different
-// addresses -- a bug downstream of this module. If addr_changed ALSO stays flat,
-// the bug is upstream, in this module's own row/address computation instead.
-synch_3 #(.WIDTH(32)) fetch6_pix_cdc (
-  {dbg_tile0_watch_addr_changed_a, dbg_tile0_watch_word_changed_a}, fetch6_info_pix, clk_pix
-);
-// Row3 (overlay's 4th row, fed via fetch7): "stuck column" watch B (fixed
-// gfx_col=25), same packing as Row2. dbg_spr_budget_skip_count already confirmed
-// climbing (throttle engages) -- deprioritized. A second watch column, further
-// into the tile row than A, checks whether the same addr-changes/word-doesn't
-// pattern holds broadly or is specific to one column's particular address range.
-synch_3 #(.WIDTH(32)) fetch7_pix_cdc (
-  {dbg_tile0_watch_addr_changed_b, dbg_tile0_watch_word_changed_b}, fetch7_info_pix, clk_pix
-);
-
-wire [7:0] diag_r, diag_g, diag_b;
-mcatadv_diag_overlay #(
-  .H_ACT(H_ACT), .H_FP(H_FP), .H_SYNC(H_SYNC), .H_BP(H_BP),
-  .V_ACT(V_ACT), .V_FP(V_FP), .V_SYNC(V_SYNC), .V_BP(V_BP)
-) u_diag (
-  .clk_pix(clk_pix), .hc(hc), .vc(vc), .video_active(video_active),
-  .bar_r(game_r), .bar_g(game_g), .bar_b(game_b), // pipelined composited output
-  .pll_locked(pll_locked_pix), .reset_core(reset_core_pix),
-  .rom_bytes(rom_bytes_pix),
-  .cpu_alive(cpu_alive_pix), .fetch_count(fetch_count_pix),
-  .fetch1_info(fetch1_info_pix), .fetch2_info(fetch2_info_pix), .fetch3_info(fetch3_info_pix),
-  .fetch4_info(fetch4_info_pix), .fetch5_info(fetch5_info_pix), .fetch6_info(fetch6_info_pix),
-  .fetch7_info(fetch7_info_pix),
-  .vid_r(diag_r), .vid_g(diag_g), .vid_b(diag_b)
-);
 
 reg        video_de_reg;
 reg        video_hs_reg;
@@ -918,8 +787,7 @@ assign video_skip  = 1'b0;
 
 always @(posedge clk_pix) begin
   video_de_reg  <= video_active;
-  // Pipelined composited game video (stable output; diag overlay not mixed in).
-  video_rgb_reg <= {game_r, game_g, game_b};
+  video_rgb_reg <= video_active ? {game_r, game_g, game_b} : 24'h0;
 
   video_hs_reg <= ~hs_prev & hsync;
   video_vs_reg <= ~vs_prev & vsync;

@@ -478,11 +478,13 @@ module mcatadv_top (
     .dbg_wr_bank(dbg_tile0_wr_bank), .dbg_ready_bank(dbg_tile0_ready_bank)
   );
 
-  // tile1 (BG1): line-buffer output. Lineram rowselect required for the Forest of Charms
-  // papyrus/beige title panel (and other BG1 per-line effects). tile0 stays global-only.
+  // tile1 (BG1): line-buffer output. FORCE_GLOBAL_SCROLL=1 for now -- enabling lineram
+  // (rowselect/rowscroll) on tile1 was confirmed to cause post-"Forest of Charms" black
+  // screens via line-fetch deadline misses (extra lineram cycles on the shared CRAM0
+  // path with tile0). Papyrus title panel needs lineram later; keep tile0 global-only.
   mcatadv_tile_render #(.H_ACT(320), .V_ACT(224), .GFX_LOCAL_BASE(23'h080000),
                         .USE_LINE_BUFFER(1'b1), .ENABLE_FETCH(1'b1),
-                        .HALF_RATE_FETCH(1'b0), .FORCE_GLOBAL_SCROLL(1'b0)) u_tile1 (
+                        .HALF_RATE_FETCH(1'b1), .FORCE_GLOBAL_SCROLL(1'b1)) u_tile1 (
     .clk_sys(clk), .rst(sys_rst),
     .line_start_pulse(line_start_pulse), .vblank_pulse(frame_start_pulse),
     .vram_rd_addr(vram1_rd_addr_w), .vram_rd_data(vram1_rd_data_w),

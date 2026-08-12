@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
 """Build a packed Magical Cat Adventure game.rom from a MAME zip (CRC-verified).
 
-Outputs under dist/Assets/mcatadv/finn2k1.MCatAdv/mcatadv/:
-  prog.rom  — interleaved 68000 program (MSB=mca-u30e, LSB=mca-u29e)
-  spr.rom   — interleaved sprite data, 3 pairs + 1 MiB 0xFF-filled gap
-  bg0.rom   — bg0 tile ROM, linear
-  bg1.rom   — bg1 tile ROM, linear (u60|u61|u100)
-  z80.rom   — Z80 sound program, linear
-  adpcm.rom — YM2610 ADPCM samples, linear
+Outputs a single file under dist/Assets/mcatadv/finn2k1.MCatAdv/:
   game.rom  — prog | z80 | spr | bg0 | bg1 | adpcm (see docs/MEMORY_MAP.md)
 
-See docs/MEMORY_MAP.md for the packed-offset table this mirrors exactly.
+Pair with the instance JSON in that same folder so Pocket lists
+"Magical Cat Adventure (World)". Pass --keep-parts to also write intermediate
+prog/spr/bg0/… slices for debug.
 """
 from __future__ import annotations
 
@@ -92,7 +88,7 @@ def interleave2(msb: bytes, lsb: bytes) -> bytes:
     return bytes(out)
 
 
-def build_one(zpath: Path, out_root: Path, game: str) -> None:
+def build_one(zpath: Path, out_root: Path, game: str, keep_parts: bool = False) -> None:
     print(f"Verifying {zpath} ({game}) …")
     zipdata = load_zip(zpath)
     spec = GAMES[game]
@@ -128,22 +124,43 @@ def build_one(zpath: Path, out_root: Path, game: str) -> None:
     # Contiguous concatenation, no padding — matches docs/MEMORY_MAP.md exactly.
     game_rom = prog + z80 + spr + bg0 + bg1 + adpcm
 
-    outdir = out_root / game
+    # Write next to the instance JSON (same folder as other cores: Author.CoreName/).
+    outdir = out_root
     outdir.mkdir(parents=True, exist_ok=True)
-    parts = {
-        "prog.rom": prog,
-        "z80.rom": z80,
-        "spr.rom": spr,
-        "bg0.rom": bg0,
-        "bg1.rom": bg1,
-        "adpcm.rom": adpcm,
-        "game.rom": game_rom,
-    }
+    # Pocket loads game.rom via instance JSON — do not leave slice files in Assets
+    # by default (confuses install / pocket-sync).
+    parts = {"game.rom": game_rom}
+    if keep_parts:
+        parts.update({
+            "prog.rom": prog,
+            "z80.rom": z80,
+            "spr.rom": spr,
+            "bg0.rom": bg0,
+            "bg1.rom": bg1,
+            "adpcm.rom": adpcm,
+        })
     print("\nWrote:")
     for name, blob in parts.items():
         p = outdir / name
         p.write_bytes(blob)
         print(f"  {p}  {len(blob)} bytes ({len(blob) / 1048576:.3f} MiB)")
+    if not keep_parts:
+        for stale in ("prog.rom", "z80.rom", "spr.rom", "bg0.rom", "bg1.rom", "adpcm.rom"):
+            sp = outdir / stale
+            if sp.is_file():
+                sp.unlink()
+                print(f"  removed stale {sp}")
+        # Remove old nested mcatadv/ game subdir if present
+        nested = outdir / game
+        if nested.is_dir():
+            for sp in nested.glob("*.rom"):
+                sp.unlink()
+                print(f"  removed stale {sp}")
+            try:
+                nested.rmdir()
+                print(f"  removed empty {nested}")
+            except OSError:
+                pass
 
 
 def main() -> int:
@@ -153,7 +170,12 @@ def main() -> int:
     ap.add_argument(
         "-o", "--outdir",
         default="dist/Assets/mcatadv/finn2k1.MCatAdv",
-        help="assets root (per-game subdirs created)",
+        help="core assets folder (game.rom written here next to instance JSON)",
+    )
+    ap.add_argument(
+        "--keep-parts",
+        action="store_true",
+        help="also write prog/spr/bg0/… slice files (debug only)",
     )
     args = ap.parse_args()
 
@@ -171,7 +193,7 @@ def main() -> int:
         if not z.is_file():
             print(f"error: {z} not found", file=sys.stderr)
             return 1
-        build_one(z, out_root, args.game)
+        build_one(z, out_root, args.game, keep_parts=args.keep_parts)
         print("PASS\n")
     return 0
 
