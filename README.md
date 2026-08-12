@@ -2,7 +2,7 @@
 
 Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure* / *Catt* (1993) and *Nostradamus* (Face, 1993). Reference: [MAME `mcatadv.cpp`](https://github.com/mamedev/mame/blob/master/src/mame/misc/mcatadv.cpp).
 
-**Core version:** `0.3.0-alpha.16` (2026-08-12)
+**Core version:** `0.3.0-alpha.17` (2026-08-12)
 
 ## Status
 
