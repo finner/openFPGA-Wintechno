@@ -6,11 +6,11 @@
                 "mcatadv"
             ],
             "shortname": "MCatAdv",
-            "description": "Magical Cat Adventure (Wintechno LINDA) — 68000, tilemaps, sprites. Alpha: playable graphics, no sound.",
+            "description": "Magical Cat Adventure (Wintechno LINDA) — 68000, tilemaps, sprites. Beta: playable graphics, no sound.",
             "author": "finn2k1",
             "url": "https://github.com/finner/openFPGA-Wintechno",
-            "version": "0.3.0-alpha.17",
-            "date_release": "2026-08-12"
+            "version": "0.3.0-beta.1",
+            "date_release": "2026-08-13"
         },
         "framework": {
             "target_product": "Analogue Pocket",

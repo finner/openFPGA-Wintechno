@@ -63,7 +63,14 @@ module mcatadv_tile_render #(
   parameter bit USE_LINE_BUFFER = 1'b0,
   // A/B test: when 1, ignore vregs bit14 rowscroll/rowselect enables and always use
   // calibrated global scroll only. Set to 0 once lineram path is confirmed correct.
-  parameter bit FORCE_GLOBAL_SCROLL = 1'b1
+  parameter bit FORCE_GLOBAL_SCROLL = 1'b1,
+  // tmap038.cpp header comment: lineram +$1000 layout is
+  //   0.w = tilemap line (rowselect), 2.w = X scroll (rowscroll).
+  // tmap038.h getters (what MAME draw_tilemap_part uses) are the OPPOSITE:
+  //   +0 = rowscroll, +1 = rowselect.
+  // Alpha.18 enabled lineram with getter order and Forest papyrus stayed half-width,
+  // so default to the header-comment order for hardware A/B. Set 0 to match getters.
+  parameter bit LINERAM_COMMENT_ORDER = 1'b1
 ) (
   input  logic         clk_sys,
   input  logic         rst,
@@ -521,27 +528,36 @@ module mcatadv_tile_render #(
       end else unique case (fstate)
         F_IDLE: ; // line fetch kickoff handled above
 
-        // ---- lineram: read scroll(+0) and select(+1) at idx = drawline+base_scrolly ----
+        // ---- lineram: 4 bytes/line at VRAM+$1000 (word base 0x800) ----
+        // COMMENT_ORDER=1 (default): +0=rowselect(Y), +1=rowscroll(X) per tmap038.cpp
+        // COMMENT_ORDER=0: +0=rowscroll(X), +1=rowselect(Y) per tmap038.h getters.
         F_LINE_ADDR0: begin
+          // First word of the pair at index*2 (+0).
           vram_rd_addr <= LINERAM_BASE + {2'b0, line_lut_idx, 1'b0};
           fstate       <= F_LINE_ADDR1;
         end
         F_LINE_ADDR1: begin
-          // Issue select address while scroll data settles into rd_data.
+          // Second word of the pair.
           vram_rd_addr <= LINERAM_BASE + {2'b0, line_lut_idx, 1'b0} + 12'd1;
           fstate       <= F_LINE_CAP0;
         end
         F_LINE_CAP0: begin
-          line_word_scroll <= vram_rd_data; // mem[scroll addr]
-          fstate           <= F_LINE_CAP1;
+          if (LINERAM_COMMENT_ORDER)
+            line_word_select <= vram_rd_data; // +0 = Y
+          else
+            line_word_scroll <= vram_rd_data; // +0 = X
+          fstate <= F_LINE_CAP1;
         end
         F_LINE_CAP1: begin
-          line_word_select <= vram_rd_data; // mem[select addr]
-          fstate           <= F_LINE_APPLY;
+          if (LINERAM_COMMENT_ORDER)
+            line_word_scroll <= vram_rd_data; // +1 = X
+          else
+            line_word_select <= vram_rd_data; // +1 = Y
+          fstate <= F_LINE_APPLY;
         end
         F_LINE_APPLY: begin
           // MAME draw_tilemap_part(): rowselect first (scrolly = rowselect - drawline),
-          // then rowscroll indexed by drawline + (new) scrolly.
+          // then rowscroll indexed by drawline + (new) scrolly (= rowselect value).
           scrolly_eff   <= line_eff_y;
           line_lut_idx2 <= rowselect_en
                          ? line_word_select[8:0]
@@ -562,7 +578,9 @@ module mcatadv_tile_render #(
           end
         end
         F_LINE_ADDR2: begin
-          vram_rd_addr <= LINERAM_BASE + {2'b0, line_lut_idx2, 1'b0};
+          // Re-fetch X scroll at the post-rowselect index. Word offset follows order.
+          vram_rd_addr <= LINERAM_BASE + {2'b0, line_lut_idx2, 1'b0}
+                          + (LINERAM_COMMENT_ORDER ? 12'd1 : 12'd0);
           fstate       <= F_LINE_WAIT2;
         end
         F_LINE_WAIT2: begin

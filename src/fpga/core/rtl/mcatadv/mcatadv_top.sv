@@ -478,10 +478,9 @@ module mcatadv_top (
     .dbg_wr_bank(dbg_tile0_wr_bank), .dbg_ready_bank(dbg_tile0_ready_bank)
   );
 
-  // tile1 (BG1): line-buffer output. FORCE_GLOBAL_SCROLL=1 for now -- enabling lineram
-  // (rowselect/rowscroll) on tile1 was confirmed to cause post-"Forest of Charms" black
-  // screens via line-fetch deadline misses (extra lineram cycles on the shared CRAM0
-  // path with tile0). Papyrus title panel needs lineram later; keep tile0 global-only.
+  // tile1 (BG1): keep FORCE_GLOBAL_SCROLL=1 for now. Alpha.18/20 lineram A/B had no
+  // visible effect on half-papyrus (enable bits likely off on those screens); the
+  // cut matches SPR_LINE_BUDGET mid-sprite drops instead. Revisit lineram later.
   mcatadv_tile_render #(.H_ACT(320), .V_ACT(224), .GFX_LOCAL_BASE(23'h080000),
                         .USE_LINE_BUFFER(1'b1), .ENABLE_FETCH(1'b1),
                         .HALF_RATE_FETCH(1'b1), .FORCE_GLOBAL_SCROLL(1'b1)) u_tile1 (

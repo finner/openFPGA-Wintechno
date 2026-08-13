@@ -2,23 +2,23 @@
 
 Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure* / *Catt* (1993) and *Nostradamus* (Face, 1993). Reference: [MAME `mcatadv.cpp`](https://github.com/mamedev/mame/blob/master/src/mame/misc/mcatadv.cpp).
 
-**Core version:** `0.3.0-alpha.17` (2026-08-12)
+**Core version:** `0.3.0-beta.1` (2026-08-13)
 
 ## Status
 
 | Component | Status |
 |-----------|--------|
 | 68000 (fx68k) + program ROM in SDRAM | Working — boots, runs levels |
-| Tilemaps (038-style) + sprites + palette | Partial — gameplay visible, some glitches |
-| BG1 lineram / rowselect (title papyrus panel) | Disabled (causes post-title black) |
+| Tilemaps (038-style) + sprites + palette | Working — title, select, Forest card, gameplay |
+| Sprite line throughput (word cache / skips) | Working — full ADVENTURE ribbon, papyrus, menu text |
 | Z80 + YM2610 sound | Not implemented (silent) |
 | Pocket I2S | Wired, outputs silence |
 
-### Known issues (0.3.0-alpha.16)
+### Known issues (0.3.0-beta.1)
 
-- **Forest of Charms** beige papyrus / jungle BG incomplete (BG1 lineram disabled — enabling it blacks out after the title)
-- Minor tile seams / scroll glitches during gameplay
 - No sound
+- Minor tile seams / scroll glitches may still appear in places
+- Tile vs sprite priority is simplified vs MAME
 
 ## Hardware
 

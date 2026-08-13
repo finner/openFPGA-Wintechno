@@ -86,9 +86,11 @@ module mcatadv_sprite_render #(
   parameter int SPRITE_CAP = 1536,
   // CRAM offset of packed spr.rom within CRAM1 (SPR is alone on that chip, local 0).
   parameter logic [22:0] GFX_LOCAL_BASE = 23'h000000,
-  // Bandwidth safety net: sprites own CRAM1. Cap still bounds pathological lists;
-  // raised from 160 — with dedicated PSRAM, more reads/line fit and mid-line drops
-  // (esp. tall/high sprites) are less likely.
+  // Bandwidth safety net: sprites own CRAM1. Counts *actual* CRAM reads only.
+  // alpha.21 raised this to 480; heavy title-logo lines then overran the scanline
+  // (no mid-line preempt) so ready_row never committed and MAGICAL CAT vanished.
+  // Keep 240; throughput comes from gfx-word reuse (4 pixels/read) + skipping
+  // off-screen / transparent columns without a CRAM round-trip.
   parameter int SPR_LINE_BUDGET = 240
 ) (
   input  logic         clk_sys,
@@ -269,38 +271,45 @@ module mcatadv_sprite_render #(
   assign dbg_global_y = global_y;
 
   // ---- shadow display-line counter + sprite prefetch ----
-  // Top-of-screen clip cause: row N was started at the same edge it began
-  // displaying, then often preempted before commit -- early rows showed an empty
-  // bank. Prefetch row 0 well into blanking (after spriteram copy/prescan), render
-  // ahead by one, and NEVER preempt: only start a new row from S_IDLE.
-  localparam int V_BLANK = 65;       // V_FP+V_SYNC+V_BP
+  // Prefetch row 0 in blanking after spriteram copy/prescan. During active, kick
+  // display_row_now+1 from S_IDLE only (no mid-line preempt). When behind, that
+  // target skips ahead so ready_row can re-sync to the visible line -- a strict
+  // sequential catch-up (alpha.18) fell forever behind and blanked all sprites
+  // (HUD / cat / title text) via ready_row != disp_row.
   localparam int PREFETCH_AT = 12;   // after ~copy+prescan; many lines left before active
 
   logic [9:0] disp_line;       // last display row that started (0 after frame_start)
   logic [7:0] blank_line_cnt;  // line_starts since vblank_pulse
   logic [9:0] ready_row;       // which fetch_row is in ready_bank
   logic       row0_done;       // set when row 0 committed this frame
+  logic       frame_armed;     // set at frame_start; blocks blanking ahead-kicks after row0
 
   wire [9:0] display_row_now = frame_start_pulse ? 10'd0 : (disp_line + 10'd1);
-  wire        prefetch_kick  = line_start_pulse && (blank_line_cnt == PREFETCH_AT[7:0])
-                               && !row0_done;
-  wire [9:0]  fetch_row      = prefetch_kick ? 10'd0 : (display_row_now + 10'd1);
-  // Only request a kick here; S_IDLE alone accepts it (no mid-line preempt).
-  wire        kick_now       =
-      prefetch_kick ||
-      (line_start_pulse && (fetch_row < V_ACT[9:0]));
+  wire       prefetch_kick   = line_start_pulse && !row0_done
+                               && (blank_line_cnt >= PREFETCH_AT[7:0]);
+  // Hold row0 in ready_bank until active display starts -- do not render row 1+
+  // during late blanking (that was overwriting row 0 before vc==0).
+  wire       ahead_kick      = line_start_pulse && row0_done
+                               && (frame_armed || frame_start_pulse);
+  wire [9:0] fetch_row       = prefetch_kick ? 10'd0 : (display_row_now + 10'd1);
+  wire       kick_now        = prefetch_kick
+                               || (ahead_kick && (fetch_row < V_ACT[9:0]));
 
   always_ff @(posedge clk_sys) begin
     if (rst) begin
       disp_line      <= 10'd0;
       blank_line_cnt <= 8'd0;
+      frame_armed    <= 1'b0;
     end else if (vblank_pulse) begin
       blank_line_cnt <= 8'd0;
+      frame_armed    <= 1'b0;
     end else if (line_start_pulse) begin
-      if (frame_start_pulse)
-        disp_line <= 10'd0;
-      else if (disp_line < V_ACT[9:0])
+      if (frame_start_pulse) begin
+        disp_line   <= 10'd0;
+        frame_armed <= 1'b1;
+      end else if (disp_line < V_ACT[9:0]) begin
         disp_line <= disp_line + 10'd1;
+      end
 
       if (blank_line_cnt != 8'hFF)
         blank_line_cnt <= blank_line_cnt + 8'd1;
@@ -511,7 +520,11 @@ module mcatadv_sprite_render #(
   logic [15:0] gfx_word;
   logic [3:0]  px_nibble;
   logic [8:0]  mask_clear_idx;
-  logic [7:0]  line_cram_reads;   // see SPR_LINE_BUDGET above
+  logic [9:0]  line_cram_reads;   // see SPR_LINE_BUDGET above (need >8 bits for 480)
+  // Cache of the last CRAM word for this sprite row: 4 consecutive cols share one
+  // 16-bit word (4bpp). Avoids 3 of 4 CRAM round-trips on dense opaque runs.
+  logic        gfx_word_valid;
+  logic [22:0] gfx_word_key;      // px_offset[24:2] of the cached word
 
   // Purely combinational per-cycle recomputation (based on already-registered values
   // from previous cycles) -- avoids mixing blocking assignment into the clocked
@@ -522,11 +535,20 @@ module mcatadv_sprite_render #(
   wire signed [19:0] rel_y    = 20'(signed'({10'h0, fetch_row_latched})) - (20'(s_y) - 20'(global_y));
   wire signed [19:0] xcnt_v   = s_flipx ? (20'(s_width) - 20'sd1 - 20'(col)) : 20'(col);
   wire signed [19:0] drawxpos_v = (20'(s_x) + xcnt_v) - 20'(global_x);
+  wire               drawx_valid_v = (drawxpos_v >= 20'sd0) && (drawxpos_v < 20'(H_ACT));
   // world_y: sprite's top-row screen position, independent of the current scanline --
   // used only for the min/max debug counters below (round 3: pin down whether ANY
   // real-sized entry is ever positioned inside the visible range, or if they're all
   // parked off-screen at this point in the story sequence).
   wire signed [16:0] world_y = 17'(s_y) - global_y;
+
+  // Linear source offset for the current col (flip only affects screen X, not order).
+  wire [24:0] px_offset_v = (25'(s_tileno) * 25'd256)
+                          + (25'(s_row) * 25'(s_width))
+                          + 25'(col);
+  wire [22:0] gfx_key_v   = px_offset_v[24:2];
+  wire        gfx_cache_hit = gfx_word_valid && (gfx_word_key == gfx_key_v);
+  wire [22:0] gfx_rd_addr_v = GFX_LOCAL_BASE + {gfx_key_v, 1'b0};
 
   // Selects the correct nibble from a WORD-aligned gfx_rd_data fetch. gfx_rd_addr
   // below requests the word covering px_offset's byte (px_offset>>1), rounded down to
@@ -557,7 +579,8 @@ module mcatadv_sprite_render #(
       dbg_size_nonzero_count <= 16'd0;
       dbg_last_sized_y       <= 17'sd0;
       dbg_budget_skip_count  <= 24'd0;
-      line_cram_reads        <= 8'd0;
+      line_cram_reads        <= 10'd0;
+      gfx_word_valid         <= 1'b0;
     end else begin
       lb_we      <= 1'b0;
       gfx_rd_req <= 1'b0;
@@ -570,7 +593,8 @@ module mcatadv_sprite_render #(
           if (kick_now) begin
             fetch_row_latched <= fetch_row;
             mask_clear_idx    <= 9'd0;
-            line_cram_reads   <= 8'd0;
+            line_cram_reads   <= 10'd0;
+            gfx_word_valid    <= 1'b0;
             sstate            <= S_CLEAR_MASK;
           end
         end
@@ -624,43 +648,58 @@ module mcatadv_sprite_render #(
             end else begin
               s_row  <= s_flipy ? (s_height - 1 - rel_y[7:0]) : rel_y[7:0];
               col    <= 9'd0;
+              gfx_word_valid <= 1'b0; // new source row -- drop prior entry's cache
               sstate <= S_GFX_REQ;
               dbg_row_match_count <= dbg_row_match_count + 16'd1;
             end
           end
         end
 
+        // Per-column: off-screen skips CRAM entirely; cache hit reuses the 4-pixel
+        // word; otherwise one CRAM read (budgeted). Transparent pens skip palette.
         S_GFX_REQ: begin
-          if (line_cram_reads >= SPR_LINE_BUDGET[7:0]) begin
+          drawxpos  <= drawxpos_v[9:0];
+          drawx_valid <= drawx_valid_v;
+          px_offset <= px_offset_v;
+          if (!drawx_valid_v) begin
+            // Off-screen: offset is computed from col, no CRAM needed.
+            sstate <= S_NEXT_COL;
+          end else if (gfx_cache_hit) begin
+            sstate <= S_PAL_ADDR;
+          end else if (line_cram_reads >= SPR_LINE_BUDGET[9:0]) begin
             dbg_budget_skip_count <= dbg_budget_skip_count + 24'd1;
             sstate <= S_NEXT_COL;
           end else begin
-            line_cram_reads <= line_cram_reads + 8'd1;
-            drawxpos    <= drawxpos_v[9:0];
-            drawx_valid <= (drawxpos_v >= 20'sd0) && (drawxpos_v < 20'(H_ACT));
-            px_offset   <= (25'(s_tileno) * 25'd256) + (25'(s_row) * 25'(s_width)) + 25'(col);
-            gfx_rd_addr <= GFX_LOCAL_BASE
-                         + 23'(((25'(s_tileno) * 25'd256) + (25'(s_row) * 25'(s_width)) + 25'(col)) >> 2) * 23'd2;
-            gfx_rd_req  <= 1'b1;
-            sstate      <= S_GFX_WAIT;
+            line_cram_reads <= line_cram_reads + 10'd1;
+            gfx_rd_addr     <= gfx_rd_addr_v;
+            gfx_rd_req      <= 1'b1;
+            sstate          <= S_GFX_WAIT;
           end
         end
         S_GFX_WAIT: begin
           if (gfx_rd_ack) begin
-            gfx_word <= gfx_rd_data;
-            sstate   <= S_PAL_ADDR;
+            gfx_word       <= gfx_rd_data;
+            gfx_word_key   <= px_offset[24:2];
+            gfx_word_valid <= 1'b1;
+            sstate         <= S_PAL_ADDR;
           end
         end
         S_PAL_ADDR: begin
-          px_nibble   <= px_nibble_sel;
-          pal_rd_addr <= {s_pen, 4'h0} + {8'h0, px_nibble_sel};
-          sstate      <= S_PAL_RD;
+          // Transparent: no palette lookup, no linebuf write.
+          if (px_nibble_sel == 4'h0) begin
+            sstate <= S_NEXT_COL;
+          end else begin
+            px_nibble   <= px_nibble_sel;
+            pal_rd_addr <= {s_pen, 4'h0} + {8'h0, px_nibble_sel};
+            sstate      <= S_PAL_RD;
+          end
         end
         S_PAL_RD: sstate <= S_PAL_WRITE;
         S_PAL_WRITE: begin
           if (drawx_valid) dbg_col_valid_count <= dbg_col_valid_count + 16'd1;
           // MAME: first opaque sprite pixel at this X blocks later sprites.
-          if (drawx_valid && px_nibble != 4'h0 && !spr_mask[drawxpos[8:0]]) begin
+          // Pen already known non-zero from S_PAL_ADDR gate.
+          if (drawx_valid && !spr_mask[drawxpos[8:0]]) begin
             lb_waddr <= drawxpos;
             lb_wdata <= {1'b1, pal_r8, pal_g8, pal_b8};
             lb_we    <= 1'b1;
