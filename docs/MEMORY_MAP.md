@@ -37,10 +37,10 @@ CRC catalogs live in `scripts/build_mcatadv_roms.py` (`GAMES`).
 | Z80 | `0x100000` | **BRAM** in `mcatadv_sound` (48 KiB used; rest of image empty) |
 | SPR | `0x120000` | **CRAM1** local 0 (5 MiB, dedicated) |
 | BG0+BG1 | `0x620000` | **CRAM0** local 0 (3.5 MiB; BG1 at local `0x100000`) |
-| ADPCM | `0x9A0000` | **CRAM0** local `0x380000` (1 MiB) |
+| ADPCM| `0x9A0000` | **CRAM1** local `0x500000` (1 MiB; past 5 MiB SPR) |
 
 Z80 ROM in BRAM (CRAM0 sharing starved FM). Tile0/1 use linebufs; each line
 start clears the write bank so CRAM deadline aborts cannot leave stale columns
 (beta.15 right-side bands/fragments).
 soundlatch2 auto-acks (0x01) if Z80 is silent ~50µs.
-CRAM0 read arbiter: GFX preferred; ADPCM-A fills idle slots (CDC to `clk_ym`).
+CRAM0: tile0/1 only. ADPCM-A ROM lives on CRAM1 but is muted until same-cycle OE fetch works.

@@ -214,31 +214,18 @@ if( use_adpcm==1 ) begin: gen_adpcm
         .ch_enable  ( ch_enable     )
     );
 
-    // ADPCM-B unused by mcatadv (ADPCM-A ROM only); keep engine for register side-effects
-    jt10_adpcm_drvB u_adpcm_b(
-        .rst_n      ( rst_n         ),
-        .clk        ( clk           ),
-        .cen        ( cen_reg       ),
-        .cen55      ( clk_en_55     ),
-        .acmd_on_b  ( acmd_on_b     ),
-        .acmd_rep_b ( acmd_rep_b    ),
-        .acmd_rst_b ( acmd_rst_b    ),
-        .acmd_up_b  ( acmd_up_b     ),
-        .alr_b      ( alr_b         ),
-        .astart_b   ( astart_b      ),
-        .aend_b     ( aend_b        ),
-        .adeltan_b  ( adeltan_b     ),
-        .aeg_b      ( aeg_b         ),
-        .flag       ( adpcmb_flag   ),
-        .clr_flag   ( flag_ctl[6]   ),
-        .addr       ( adpcmb_addr   ),
-        .data       ( adpcmb_data   ),
-        .roe_n      ( adpcmb_roe_n  ),
-        .pcm55_l    ( adpcmB_l      ),
-        .pcm55_r    ( adpcmB_r      )
-    );
+    // ADPCM-B stubbed (no ROM on mcatadv; saves Cyclone V LABs)
+    assign adpcmB_l     = 'd0;
+    assign adpcmB_r     = 'd0;
+    assign adpcmb_addr  = 'd0;
+    assign adpcmb_roe_n = 1'b1;
+    assign adpcmb_flag  = 1'b0;
 
     assign snd_sample   = zero;
+    // Mute ADPCM-A in the mix (drvA still runs so Z80 end-flags work).
+    // Partial ROM fetches were decoding as ticks/cracks under FM; beta.20 was
+    // FM-only and that was the last clean sound. Re-enable when CRAM1 can
+    // supply same-cycle datain for every OE.
     jt10_acc u_acc(
         .clk        ( clk           ),
         .clk_en     ( clk_en        ),
@@ -252,8 +239,8 @@ if( use_adpcm==1 ) begin: gen_adpcm
         .cur_ch     ( cur_ch        ),
         .cur_op     ( cur_op        ),
         .alg        ( alg_I         ),
-        .adpcmA_l   ( adpcmA_l      ),
-        .adpcmA_r   ( adpcmA_r      ),
+        .adpcmA_l   ( 16'sd0        ),
+        .adpcmA_r   ( 16'sd0        ),
         .adpcmB_l   ( adpcmB_l      ),
         .adpcmB_r   ( adpcmB_r      ),
         .left       ( fm_snd_left   ),

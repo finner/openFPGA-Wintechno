@@ -29,7 +29,7 @@ module mcatadv_sound (
   input  logic [16:0]  z80_dl_addr,
   input  logic [7:0]   z80_dl_data,
 
-  // ADPCM-A ROM (CRAM0), level req until ack
+  // ADPCM-A ROM (CRAM1 @ 0x500000), level req until ack
   output logic         adpcm_rom_req,
   output logic [22:0]  adpcm_rom_addr,
   input  logic [15:0]  adpcm_rom_data,
@@ -286,43 +286,11 @@ module mcatadv_sound (
   logic [23:0] adpcmb_addr;
   logic        adpcmb_roe_n;
 
-  // ADPCM-A ROM fetch via CRAM0 @ 0x380000 (1 MiB; catt needs full window)
-  localparam logic [22:0] ADPCM_ROM_BASE = 23'h380000;
-  typedef enum logic { A_IDLE, A_WAIT } astate_t;
-  astate_t astate;
-  logic        adpcm_byte_sel;
-  // Level ack from core_top CDC (held until we drop req)
-  wire [23:0]  adpcm_byte_addr = {adpcma_bank, adpcma_addr};
-  wire [19:0]  adpcm_off       = adpcm_byte_addr[19:0];
-  wire         need_adpcm      = ~adpcma_roe_n;
-
-  always_ff @(posedge clk_ym) begin
-    if (rst) begin
-      astate         <= A_IDLE;
-      adpcm_rom_req  <= 1'b0;
-      adpcma_data    <= 8'h00;
-      adpcm_byte_sel <= 1'b0;
-    end else begin
-      unique case (astate)
-        A_IDLE: begin
-          if (need_adpcm) begin
-            adpcm_byte_sel <= adpcm_off[0];
-            adpcm_rom_addr <= ADPCM_ROM_BASE + {2'h0, adpcm_off[19:1], 1'b0};
-            adpcm_rom_req  <= 1'b1;
-            astate         <= A_WAIT;
-          end else
-            adpcm_rom_req <= 1'b0;
-        end
-        A_WAIT: begin
-          if (adpcm_rom_ack) begin
-            adpcma_data   <= adpcm_byte_sel ? adpcm_rom_data[15:8] : adpcm_rom_data[7:0];
-            adpcm_rom_req <= 1'b0;
-            astate        <= A_IDLE;
-          end
-        end
-      endcase
-    end
-  end
+  // ADPCM-A ROM port kept for later; mixer is muted (jt12_top) until fetches
+  // can meet jt10's same-cycle OE. Do not hammer CRAM1.
+  assign adpcm_rom_req   = 1'b0;
+  assign adpcm_rom_addr  = 23'h0;
+  assign adpcma_data     = 8'h00;
 
   jt10 u_ym (
     .rst(rst),

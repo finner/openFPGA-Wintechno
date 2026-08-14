@@ -508,13 +508,14 @@ module mcatadv_tile_render #(
       watch_addr_valid_a <= 1'b0; watch_addr_valid_b <= 1'b0;
       watch_word_valid_a <= 1'b0; watch_word_valid_b <= 1'b0;
     end else begin
-      // Every active scanline MUST start a fresh fetch. If the previous line's pass
-      // is still running (lineram adds cycles; tile0+tile1 share CRAM0), abort it and
-      // restart -- otherwise the line buffer keeps stale/cleared pixels (confirmed on
-      // hardware as dark horizontal bands on odd rows and post-title black screens).
-      if (line_start_pulse && (fetch_row < V_ACT[9:0]) && commit_this_line) begin
-        if (fstate != F_IDLE)
-          dbg_deadline_miss_count <= dbg_deadline_miss_count + 16'd1;
+      // Frame start: display the bank we are about to clear/fetch (not last frame's
+      // ready_bank), so scene/scroll changes do not flash one stale scanline at Y=0.
+      if (vblank_pulse && USE_LINE_BUFFER)
+        ready_bank <= wr_bank;
+
+      // Every active scanline MUST start a fresh fetch.
+      if (line_start_pulse && (fetch_row < V_ACT[9:0]) && commit_this_line
+          && (fstate == F_IDLE)) begin
         gfx_col           <= 6'd0;
         clear_idx         <= 9'd0;
         fetch_row_latched <= fetch_row;
@@ -531,8 +532,11 @@ module mcatadv_tile_render #(
           row_in_8    <= (fetch_row[8:0] + scrolly_base);
           fstate      <= F_VRAM_ADDR_HI;
         end
+      end else if (line_start_pulse && (fetch_row < V_ACT[9:0]) && commit_this_line
+                   && (fstate != F_IDLE)) begin
+        dbg_deadline_miss_count <= dbg_deadline_miss_count + 16'd1;
       end else unique case (fstate)
-        F_IDLE: ; // line fetch kickoff handled above
+        F_IDLE: ;
 
         F_CLEAR_LINE: begin
           // Wipe wr_bank so a deadline-aborted prior pass cannot leave mixed columns.

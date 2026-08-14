@@ -2,7 +2,7 @@
 
 Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure* / *Catt* (1993) and *Nostradamus* (Face, 1993). Reference: [MAME `mcatadv.cpp`](https://github.com/mamedev/mame/blob/master/src/mame/misc/mcatadv.cpp).
 
-**Core version:** `0.3.0-beta.18` (2026-08-14)
+**Core version:** `0.3.0-beta.26` (2026-08-14)
 
 ## Supported games
 
@@ -32,9 +32,9 @@ python3 scripts/build_mcatadv_roms.py
 | YM2610 ADPCM-A samples | **Not working on hardware** — jump/shoot/coin/meow SFX silent |
 | Pocket I2S | Working |
 
-### Known issues (0.3.0-beta.18, Pocket-tested)
+### Known issues (0.3.0-beta.26, Pocket-tested)
 
-- **No sample SFX** — FM music plays but ADPCM-A samples (jump, shoot, coin, meow, drum/bass body) are silent on all three ROM sets; ADPCM engines + CRAM0 fetch are in the bitstream but need debug
+- **No sample SFX** — FM music only; ADPCM-A is muted in the mix (partial ROM fetches caused ticks/cracks). Jump/shoot/coin/meow stay silent
 - **Level 1 opening glitch** — brief instant graphical corruption at the very start of level 1 on World, Japan, and Catt; may appear elsewhere later
 - Occasional tile/sprite glitches under heavy mid-level load (linebuf deadline / sprite budget)
 - Tile vs sprite priority is simplified vs MAME
@@ -47,8 +47,8 @@ python3 scripts/build_mcatadv_roms.py
 - **Video:** Two NEC 038 tilemaps (512×512, 16×16 tiles, lineram rowscroll/rowselect) + Face FX1037 sprites, 320×224 visible
 - **ROM layout:** [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md) · packer: `scripts/build_mcatadv_roms.py`
   - Z80 program ROM → on-chip BRAM (48 KiB used)
-  - BG tiles → CRAM0 local 0 (BG1 @ `0x100000`); ADPCM-A → CRAM0 local `0x380000`
-  - Sprites → CRAM1
+  - BG tiles → CRAM0 local 0 (BG1 @ `0x100000`)
+  - Sprites → CRAM1 local 0; ADPCM-A ROM → CRAM1 local `0x500000` (muted in mix)
 
 ## Build
 

@@ -121,6 +121,9 @@ module mcatadv_sprite_render #(
   output logic [22:0]  gfx_rd_addr,
   input  logic [15:0]  gfx_rd_data,
   input  logic         gfx_rd_ack,
+  // High for the whole line fetch (mask clear / decode / palette too), not just
+  // CRAM pulses — so ADPCM cannot sneak onto CRAM1 between sprite columns.
+  output logic         spr_fetch_busy,
 
   // Dedicated palette read port (mcatadv_mem.sv's u_pal3 -- sprites need their own,
   // same reasoning as tile1 needing pal1/u_pal2: an M10K block only has 2 ports,
@@ -503,6 +506,7 @@ module mcatadv_sprite_render #(
     S_NEXT_COL, S_NEXT_ENTRY
   } sstate_t;
   sstate_t sstate;
+  assign spr_fetch_busy = (sstate != S_IDLE);
 
   // Decoded per-entry fields
   logic [5:0]  s_pen;

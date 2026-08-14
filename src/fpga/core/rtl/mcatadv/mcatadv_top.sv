@@ -102,6 +102,7 @@ module mcatadv_top (
   output logic [22:0]   spr_gfx_rd_addr,
   input  logic [15:0]   spr_gfx_rd_data,
   input  logic          spr_gfx_rd_ack,
+  output logic          spr_fetch_busy,
 
   input  logic          clk_pix,
   input  logic          line_start_pulse,  // clk_sys-domain, see core_top.sv
@@ -512,6 +513,7 @@ module mcatadv_top (
     .vidregs0_in(vidregs0_w), .vidregs1_in(vidregs1_w), .vidregs2_in(vidregs2_w),
     .gfx_rd_req(spr_gfx_rd_req), .gfx_rd_addr(spr_gfx_rd_addr),
     .gfx_rd_data(spr_gfx_rd_data), .gfx_rd_ack(spr_gfx_rd_ack),
+    .spr_fetch_busy(spr_fetch_busy),
     .pal_rd_addr(pal2_rd_addr_w), .pal_rd_data(pal2_rd_data_w),
     .clk_pix(clk_pix), .disp_col(disp_col), .disp_row(disp_row),
     .disp_rgb(spr_rgb), .disp_opaque(spr_opaque),

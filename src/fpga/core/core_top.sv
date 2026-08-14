@@ -158,7 +158,7 @@ assign port_tran_sck_dir = 1'b0;
 assign port_tran_sd = 1'bz;
 assign port_tran_sd_dir = 1'b0;
 
-// CRAM0 holds BG0+BG1 at local 0 (3.5 MiB) and ADPCM-A at local 0x380000.
+// CRAM0 holds BG0+BG1 at local 0 (3.5 MiB). ADPCM-A is on CRAM1 @ 0x500000.
 // CRAM1 holds SPR. Z80 program ROM is BRAM inside mcatadv_sound.
 // CRAM1 holds SPR ROM (dedicated sprite fetch port); idle defaults removed below.
 // assign cram1_* driven by u_spr_cram.
@@ -369,17 +369,17 @@ always @(posedge clk_sys) begin
 end
 
 // ---- GFX + Z80 + ADPCM download (unified mcatadv/catt packed map) ----
-// SPR -> CRAM1, BG0+BG1 -> CRAM0@0 (3.5 MiB), ADPCM -> CRAM0@0x380000 (1 MiB),
+// SPR -> CRAM1, BG0+BG1 -> CRAM0@0 (3.5 MiB), ADPCM -> CRAM1@0x500000 (1 MiB),
 // Z80 -> sound BRAM. BG0 is always 1 MiB in the pack (mcatadv pads with 0xFF).
 localparam [24:0] Z80_START   = 25'h100000;
 localparam [24:0] Z80_END     = 25'h120000;
 localparam [24:0] SPR_START   = 25'h120000;
 localparam [24:0] SPR_END     = 25'h620000;
 localparam [24:0] BG_START    = 25'h620000;
-localparam [24:0] BG_END      = 25'h9A0000;   // BG0 1 MiB + BG1 2.5 MiB
+localparam [24:0] BG_END      = 25'h9A0000;
 localparam [24:0] ADPCM_START = 25'h9A0000;
-localparam [24:0] ADPCM_END   = 25'hAA0000;   // 1 MiB (catt; mcatadv padded)
-localparam [22:0] ADPCM_CRAM0_BASE = 23'h380000; // past BG (3.5 MiB)
+localparam [24:0] ADPCM_END   = 25'hAA0000;
+localparam [22:0] ADPCM_CRAM1_BASE = 23'h500000;
 
 wire        z80_byte_wr   = rom_wr && (rom_addr >= Z80_START)   && (rom_addr < Z80_END);
 wire        spr_byte_wr   = rom_wr && (rom_addr >= SPR_START)   && (rom_addr < SPR_END);
@@ -388,12 +388,13 @@ wire        adpcm_byte_wr = rom_wr && (rom_addr >= ADPCM_START) && (rom_addr < A
 wire [24:0] spr_local_addr_full   = rom_addr - SPR_START;
 wire [24:0] bg_local_addr_full    = rom_addr - BG_START;
 wire [24:0] z80_local_addr_full   = rom_addr - Z80_START;
-wire [24:0] adpcm_local_addr_full = (rom_addr - ADPCM_START) + {2'b0, ADPCM_CRAM0_BASE};
+wire [24:0] adpcm_local_addr_full = (rom_addr - ADPCM_START) + {2'b0, ADPCM_CRAM1_BASE};
 
 reg         spr_dl_wr, bg_dl_wr, z80_dl_wr, adpcm_dl_wr;
 reg  [22:0] spr_dl_addr, bg_dl_addr, adpcm_dl_addr;
 reg  [16:0] z80_dl_addr;
 reg  [7:0]  spr_dl_data, bg_dl_data, z80_dl_data, adpcm_dl_data;
+
 always @(posedge clk_sys) begin
   spr_dl_wr   <= 1'b0;
   bg_dl_wr    <= 1'b0;
@@ -421,10 +422,13 @@ always @(posedge clk_sys) begin
   end
 end
 
-// CRAM0 download mux: BG then ADPCM (sequential in packed rom; never concurrent)
-wire        cram0_dl_wr   = bg_dl_wr | adpcm_dl_wr;
-wire [22:0] cram0_dl_addr = adpcm_dl_wr ? adpcm_dl_addr : bg_dl_addr;
-wire [7:0]  cram0_dl_data = adpcm_dl_wr ? adpcm_dl_data : bg_dl_data;
+wire        cram0_dl_wr   = bg_dl_wr;
+wire [22:0] cram0_dl_addr = bg_dl_addr;
+wire [7:0]  cram0_dl_data = bg_dl_data;
+
+wire        cram1_dl_wr   = spr_dl_wr | adpcm_dl_wr;
+wire [22:0] cram1_dl_addr = adpcm_dl_wr ? adpcm_dl_addr : spr_dl_addr;
+wire [7:0]  cram1_dl_data = adpcm_dl_wr ? adpcm_dl_data : spr_dl_data;
 
 // Debug: first SPR byte written (packed 0x120000 / CRAM1 local 0)
 reg [7:0] dbg_gfx_wr_byte0;
@@ -443,7 +447,7 @@ wire [22:0] dbg_gfx_last_wr_addr;
 wire        cram0_por = rst_por;
 wire        cram1_por = rst_por;
 
-// Tile CRAM0 — BG tiles + ADPCM-A ROM @ 0x380000 (Z80 is BRAM in mcatadv_sound)
+// Tile CRAM0 — BG tiles only (Z80 is BRAM in mcatadv_sound)
 wire        gfx_rd_req;
 wire [22:0] gfx_rd_addr;
 wire [15:0] gfx_rd_data;
@@ -455,101 +459,109 @@ wire [22:0] cram0_rd_addr;
 wire [15:0] cram0_rd_data;
 wire        cram0_rd_ack;
 
-// ADPCM ROM port (clk_ym in sound; CDC + single-outstanding arbiter on clk_sys)
+wire        spr_gfx_rd_req;
+wire [22:0] spr_gfx_rd_addr;
+wire [15:0] spr_gfx_rd_data;
+wire        spr_gfx_rd_ack;
+wire        spr_fetch_busy;
+
+// ADPCM ROM on CRAM1 (clk_ym req; CDC + arbiter vs sprite fetch on clk_sys)
 logic        adpcm_rom_req_ym;
 logic [22:0] adpcm_rom_addr_ym;
 logic [15:0] adpcm_rom_data_ym;
 logic        adpcm_rom_ack_ym;
 
 logic        adpcm_req_meta, adpcm_req_sys;
-logic [22:0] adpcm_addr_meta, adpcm_addr_sys;
-logic        cram_busy;
-logic        cram_owner_adpcm;
-logic        adpcm_ack_hold;
+logic [22:0] adpcm_addr_sys;
+logic        cram1_busy;
+logic        cram1_owner_adpcm;
 logic [15:0] adpcm_data_hold;
-logic        gfx_pend;
-logic [22:0] gfx_pend_addr;
-logic        cram_issue_pulse;
-logic [22:0] cram_issue_addr;
+logic [3:0]  adpcm_ack_stretch;
+logic        spr_pend;
+logic [22:0] spr_pend_addr;
+logic        cram1_issue_pulse;
+logic [22:0] cram1_issue_addr;
+
+wire        cram1_rd_req;
+wire [22:0] cram1_rd_addr;
+wire [15:0] cram1_rd_data;
+wire        cram1_rd_ack;
 
 always @(posedge clk_sys) begin
   if (reset_core) begin
     adpcm_req_meta    <= 1'b0;
     adpcm_req_sys     <= 1'b0;
-    adpcm_addr_meta   <= 23'h0;
     adpcm_addr_sys    <= 23'h0;
-    cram_busy         <= 1'b0;
-    cram_owner_adpcm  <= 1'b0;
-    adpcm_ack_hold    <= 1'b0;
+    cram1_busy        <= 1'b0;
+    cram1_owner_adpcm <= 1'b0;
     adpcm_data_hold   <= 16'h0;
-    gfx_pend          <= 1'b0;
-    gfx_pend_addr     <= 23'h0;
-    cram_issue_pulse  <= 1'b0;
-    cram_issue_addr   <= 23'h0;
+    adpcm_ack_stretch <= 4'h0;
+    spr_pend          <= 1'b0;
+    spr_pend_addr     <= 23'h0;
+    cram1_issue_pulse <= 1'b0;
+    cram1_issue_addr  <= 23'h0;
   end else begin
     adpcm_req_meta  <= adpcm_rom_req_ym;
     adpcm_req_sys   <= adpcm_req_meta;
-    adpcm_addr_meta <= adpcm_rom_addr_ym;
-    adpcm_addr_sys  <= adpcm_addr_meta;
+    adpcm_addr_sys  <= adpcm_rom_addr_ym;
 
-    cram_issue_pulse <= 1'b0;
+    cram1_issue_pulse <= 1'b0;
 
-    if (!adpcm_req_sys)
-      adpcm_ack_hold <= 1'b0;
-
-    if (gfx_rd_req) begin
-      gfx_pend      <= 1'b1;
-      gfx_pend_addr <= gfx_rd_addr;
+    if (spr_gfx_rd_req) begin
+      spr_pend      <= 1'b1;
+      spr_pend_addr <= spr_gfx_rd_addr;
     end
 
-    if (cram0_rd_ack) begin
-      cram_busy <= 1'b0;
-      if (cram_owner_adpcm) begin
-        adpcm_data_hold  <= cram0_rd_data;
-        adpcm_ack_hold   <= 1'b1;
-        cram_owner_adpcm <= 1'b0;
+    if (cram1_rd_ack) begin
+      cram1_busy <= 1'b0;
+      if (cram1_owner_adpcm) begin
+        adpcm_data_hold   <= cram1_rd_data;
+        adpcm_ack_stretch <= 4'hF;
+        cram1_owner_adpcm <= 1'b0;
       end
-    end
+    end else if (adpcm_ack_stretch != 4'h0)
+      adpcm_ack_stretch <= adpcm_ack_stretch - 4'h1;
 
-    // One outstanding CRAM read: prefer pending GFX over ADPCM
-    if (!cram_busy) begin
-      if (gfx_pend || gfx_rd_req) begin
-        cram_issue_pulse <= 1'b1;
-        cram_issue_addr  <= gfx_rd_req ? gfx_rd_addr : gfx_pend_addr;
-        gfx_pend         <= 1'b0;
-        cram_owner_adpcm <= 1'b0;
-        cram_busy        <= 1'b1;
-      end else if (adpcm_req_sys && !adpcm_ack_hold) begin
-        cram_issue_pulse <= 1'b1;
-        cram_issue_addr  <= adpcm_addr_sys;
-        cram_owner_adpcm <= 1'b1;
-        cram_busy        <= 1'b1;
+    // Sprites own CRAM1 for the whole line fetch. ADPCM only when the sprite
+    // FSM is idle — otherwise title-logo lines miss the scanline (ADVENTURE tear).
+    if (!cram1_busy) begin
+      if (spr_pend || spr_gfx_rd_req) begin
+        cram1_issue_pulse <= 1'b1;
+        cram1_issue_addr  <= spr_gfx_rd_req ? spr_gfx_rd_addr : spr_pend_addr;
+        spr_pend          <= 1'b0;
+        cram1_owner_adpcm <= 1'b0;
+        cram1_busy        <= 1'b1;
+      end else if (adpcm_req_sys && !spr_fetch_busy) begin
+        cram1_issue_pulse <= 1'b1;
+        cram1_issue_addr  <= adpcm_addr_sys;
+        cram1_owner_adpcm <= 1'b1;
+        cram1_busy        <= 1'b1;
       end
     end
   end
 end
 
-assign cram0_rd_req  = cram_issue_pulse;
-assign cram0_rd_addr = cram_issue_addr;
-assign gfx_rd_ack    = cram0_rd_ack & ~cram_owner_adpcm;
-assign gfx_rd_data   = cram0_rd_data;
+assign cram1_rd_req  = cram1_issue_pulse;
+assign cram1_rd_addr = cram1_issue_addr;
+assign spr_gfx_rd_ack  = cram1_rd_ack & ~cram1_owner_adpcm;
+assign spr_gfx_rd_data = cram1_rd_data;
 
-// CDC ack/data back to clk_ym (clk_pix)
-logic        adpcm_ack_meta;
-logic [15:0] adpcm_data_meta;
+wire adpcm_ack_sys = (adpcm_ack_stretch != 4'h0);
+
 always @(posedge clk_pix) begin
   if (reset_core) begin
-    adpcm_ack_meta    <= 1'b0;
     adpcm_rom_ack_ym  <= 1'b0;
-    adpcm_data_meta   <= 16'h0;
     adpcm_rom_data_ym <= 16'h0;
   end else begin
-    adpcm_ack_meta    <= adpcm_ack_hold;
-    adpcm_rom_ack_ym  <= adpcm_ack_meta;
-    adpcm_data_meta   <= adpcm_data_hold;
-    adpcm_rom_data_ym <= adpcm_data_meta;
+    adpcm_rom_ack_ym  <= adpcm_ack_sys;
+    adpcm_rom_data_ym <= adpcm_data_hold;
   end
 end
+
+assign cram0_rd_req  = gfx_rd_req;
+assign cram0_rd_addr = gfx_rd_addr;
+assign gfx_rd_ack    = cram0_rd_ack;
+assign gfx_rd_data   = cram0_rd_data;
 
 mcatadv_cram_top #(.CLK_MHZ(80.0)) u_bg_cram (
   .clk(clk_sys), .rst(reset_core), .cram_por(cram0_por),
@@ -565,19 +577,15 @@ mcatadv_cram_top #(.CLK_MHZ(80.0)) u_bg_cram (
   .cram0_ub_n(cram0_ub_n), .cram0_lb_n(cram0_lb_n)
 );
 
-// Sprite CRAM1 — dedicated again (no Z80)
-wire        spr_gfx_rd_req;
-wire [22:0] spr_gfx_rd_addr;
-wire [15:0] spr_gfx_rd_data;
-wire        spr_gfx_rd_ack;
+// Sprite + ADPCM CRAM1 — arbiter above muxes spr_gfx vs ADPCM reads
 wire [23:0] dbg_spr_wr_count;
 wire [22:0] dbg_spr_last_wr_addr;
 wire [15:0] dbg_spr_req_overwrite_count;
 mcatadv_cram_top #(.CLK_MHZ(80.0)) u_spr_cram (
   .clk(clk_sys), .rst(reset_core), .cram_por(cram1_por),
-  .dl_wr(spr_dl_wr), .dl_addr(spr_dl_addr), .dl_data(spr_dl_data), .dl_ack(),
-  .rd_req(spr_gfx_rd_req), .rd_addr(spr_gfx_rd_addr),
-  .rd_data(spr_gfx_rd_data), .rd_ack(spr_gfx_rd_ack),
+  .dl_wr(cram1_dl_wr), .dl_addr(cram1_dl_addr), .dl_data(cram1_dl_data), .dl_ack(),
+  .rd_req(cram1_rd_req), .rd_addr(cram1_rd_addr),
+  .rd_data(cram1_rd_data), .rd_ack(cram1_rd_ack),
   .dbg_wr_count(dbg_spr_wr_count), .dbg_last_wr_addr(dbg_spr_last_wr_addr),
   .dbg_req_pending_overwrite_count(dbg_spr_req_overwrite_count),
   .cram0_a(cram1_a), .cram0_dq(cram1_dq), .cram0_wait(cram1_wait),
@@ -724,6 +732,7 @@ mcatadv_top u_mcatadv (
   .gfx_rd_data(gfx_rd_data), .gfx_rd_ack(gfx_rd_ack),
   .spr_gfx_rd_req(spr_gfx_rd_req), .spr_gfx_rd_addr(spr_gfx_rd_addr),
   .spr_gfx_rd_data(spr_gfx_rd_data), .spr_gfx_rd_ack(spr_gfx_rd_ack),
+  .spr_fetch_busy(spr_fetch_busy),
   .clk_pix(clk_pix), .line_start_pulse(line_start_pulse),
   .disp_col(hc), .disp_row(vc), .disp_rgb({tile0_r, tile0_g, tile0_b}),
   .dbg_tile_fstate(dbg_tile_fstate), .dbg_tile_heartbeat(dbg_tile_heartbeat),
