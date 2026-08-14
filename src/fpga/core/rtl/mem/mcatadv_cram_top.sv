@@ -1,7 +1,8 @@
 // mcatadv_cram_top.sv — PSRAM-backed gfx ROM store for Magical Cat Adventure.
 //
 // Instantiated twice in core_top.sv:
-//   u_bg_cram  (CRAM0): packed BG0+BG1  [0x620000,0x920000) → local 0..0x2FFFFF (3 MiB)
+//   u_bg_cram  (CRAM0): packed BG0+BG1 [0x620000,0x9A0000) → local 0..0x37FFFF (3.5 MiB)
+//                       + ADPCM @ local 0x380000 (1 MiB)
 //   u_spr_cram (CRAM1): packed SPR      [0x120000,0x620000) → local 0..0x4FFFFF (5 MiB)
 // Split onto two chips so tile and sprite fetch never share a physical PSRAM port
 // (hardware-confirmed shared-port contention corrupted tile0).

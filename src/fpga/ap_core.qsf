@@ -780,7 +780,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mem/psram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mem/mcatadv_cram_top.sv
 
 set_global_assignment -name QIP_FILE core/rtl/cpu/t80/T80_mcatadv.qip
-set_global_assignment -name QIP_FILE core/rtl/jt12/jt10_fm_only.qip
+set_global_assignment -name QIP_FILE core/rtl/jt12/jt10_fm_adpcm.qip
 
 set_global_assignment -name QIP_FILE apf/apf.qip
 set_global_assignment -name QIP_FILE apf/mf_ddio_bidir_12.qip

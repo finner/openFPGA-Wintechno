@@ -425,8 +425,8 @@ module mcatadv_top (
   assign tile1_gfx_data  = gfx_rd_data;
 
   // ---- tilemap 0/1 renderers ----
-  // BG local bases: packed BG starts at 0x620000; CRAM0 stores only BG0+BG1 rebased
-  // to 0 (SPR lives on CRAM1). BG0 local=0, BG1 local=0x080000.
+  // BG local bases: packed BG0 is 1 MiB (catt; mcatadv padded), BG1 follows.
+  // CRAM0: BG0 local=0, BG1 local=0x100000 (SPR on CRAM1).
   wire [23:0] tile0_rgb, tile1_rgb;
   wire [1:0]  tile0_pri, tile1_pri;
   wire        tile0_opaque, tile1_opaque;
@@ -470,7 +470,7 @@ module mcatadv_top (
   // tile1 (BG1): keep FORCE_GLOBAL_SCROLL=1 for now. Alpha.18/20 lineram A/B had no
   // visible effect on half-papyrus (enable bits likely off on those screens); the
   // cut matches SPR_LINE_BUDGET mid-sprite drops instead. Revisit lineram later.
-  mcatadv_tile_render #(.H_ACT(320), .V_ACT(224), .GFX_LOCAL_BASE(23'h080000),
+  mcatadv_tile_render #(.H_ACT(320), .V_ACT(224), .GFX_LOCAL_BASE(23'h100000),
                         .USE_LINE_BUFFER(1'b1), .ENABLE_FETCH(1'b1),
                         .HALF_RATE_FETCH(1'b1), .FORCE_GLOBAL_SCROLL(1'b1)) u_tile1 (
     .clk_sys(clk), .rst(sys_rst),

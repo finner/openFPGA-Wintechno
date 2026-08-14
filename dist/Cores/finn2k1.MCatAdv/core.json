@@ -6,11 +6,11 @@
                 "mcatadv"
             ],
             "shortname": "MCatAdv",
-            "description": "Magical Cat Adventure (Wintechno LINDA) — 68000, tilemaps, sprites, FM sound (YM2610 via jt10; ADPCM TBD).",
+            "description": "Magical Cat Adventure (Wintechno LINDA) — 68000, tilemaps, sprites, YM2610 FM+ADPCM-A (jt10).",
             "author": "finn2k1",
             "url": "https://github.com/finner/openFPGA-Wintechno",
-            "version": "0.3.0-beta.17",
-            "date_release": "2026-08-13"
+            "version": "0.3.0-beta.18",
+            "date_release": "2026-08-14"
         },
         "framework": {
             "target_product": "Analogue Pocket",

@@ -22,7 +22,7 @@ module mcatadv_tile_render #(
   parameter int H_ACT = 320,
   parameter int V_ACT = 224,
   // Local CRAM offset (within the BG CRAM0 block) of this instance's gfx tile data.
-  // After SPR/BG split: BG0 local=0, BG1 local=0x080000 (see core_top.sv BG_START).
+  // After SPR/BG split: BG0 local=0, BG1 local=0x100000 (1 MiB BG0 slot).
   parameter logic [22:0] GFX_LOCAL_BASE = 23'h000000,
   // CRAM bandwidth mitigation: with both tile0 and tile1 now actively sharing the
   // single CRAM port (tile1 was starved/inert until three arbiter fixes this

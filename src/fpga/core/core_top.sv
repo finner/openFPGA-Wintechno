@@ -158,7 +158,8 @@ assign port_tran_sck_dir = 1'b0;
 assign port_tran_sd = 1'bz;
 assign port_tran_sd_dir = 1'b0;
 
-// CRAM0 now holds SPR+BG0+BG1 (see mcatadv_cram_top instantiation below).
+// CRAM0 holds BG0+BG1 at local 0 (3.5 MiB) and ADPCM-A at local 0x380000.
+// CRAM1 holds SPR. Z80 program ROM is BRAM inside mcatadv_sound.
 // CRAM1 holds SPR ROM (dedicated sprite fetch port); idle defaults removed below.
 // assign cram1_* driven by u_spr_cram.
 
@@ -367,29 +368,37 @@ always @(posedge clk_sys) begin
   end
 end
 
-// ---- GFX + Z80 download: SPR -> CRAM1, BG -> CRAM0, Z80 -> sound BRAM ----
-localparam [24:0] Z80_START = 25'h100000;
-localparam [24:0] Z80_END   = 25'h120000;
-localparam [24:0] SPR_START = 25'h120000;
-localparam [24:0] SPR_END   = 25'h620000;
-localparam [24:0] BG_START  = 25'h620000;
-localparam [24:0] BG_END    = 25'h920000;
+// ---- GFX + Z80 + ADPCM download (unified mcatadv/catt packed map) ----
+// SPR -> CRAM1, BG0+BG1 -> CRAM0@0 (3.5 MiB), ADPCM -> CRAM0@0x380000 (1 MiB),
+// Z80 -> sound BRAM. BG0 is always 1 MiB in the pack (mcatadv pads with 0xFF).
+localparam [24:0] Z80_START   = 25'h100000;
+localparam [24:0] Z80_END     = 25'h120000;
+localparam [24:0] SPR_START   = 25'h120000;
+localparam [24:0] SPR_END     = 25'h620000;
+localparam [24:0] BG_START    = 25'h620000;
+localparam [24:0] BG_END      = 25'h9A0000;   // BG0 1 MiB + BG1 2.5 MiB
+localparam [24:0] ADPCM_START = 25'h9A0000;
+localparam [24:0] ADPCM_END   = 25'hAA0000;   // 1 MiB (catt; mcatadv padded)
+localparam [22:0] ADPCM_CRAM0_BASE = 23'h380000; // past BG (3.5 MiB)
 
-wire        z80_byte_wr = rom_wr && (rom_addr >= Z80_START) && (rom_addr < Z80_END);
-wire        spr_byte_wr = rom_wr && (rom_addr >= SPR_START) && (rom_addr < SPR_END);
-wire        bg_byte_wr  = rom_wr && (rom_addr >= BG_START)  && (rom_addr < BG_END);
-wire [24:0] spr_local_addr_full = rom_addr - SPR_START;
-wire [24:0] bg_local_addr_full  = rom_addr - BG_START;
-wire [24:0] z80_local_addr_full = rom_addr - Z80_START;
+wire        z80_byte_wr   = rom_wr && (rom_addr >= Z80_START)   && (rom_addr < Z80_END);
+wire        spr_byte_wr   = rom_wr && (rom_addr >= SPR_START)   && (rom_addr < SPR_END);
+wire        bg_byte_wr    = rom_wr && (rom_addr >= BG_START)    && (rom_addr < BG_END);
+wire        adpcm_byte_wr = rom_wr && (rom_addr >= ADPCM_START) && (rom_addr < ADPCM_END);
+wire [24:0] spr_local_addr_full   = rom_addr - SPR_START;
+wire [24:0] bg_local_addr_full    = rom_addr - BG_START;
+wire [24:0] z80_local_addr_full   = rom_addr - Z80_START;
+wire [24:0] adpcm_local_addr_full = (rom_addr - ADPCM_START) + {2'b0, ADPCM_CRAM0_BASE};
 
-reg         spr_dl_wr, bg_dl_wr, z80_dl_wr;
-reg  [22:0] spr_dl_addr, bg_dl_addr;
+reg         spr_dl_wr, bg_dl_wr, z80_dl_wr, adpcm_dl_wr;
+reg  [22:0] spr_dl_addr, bg_dl_addr, adpcm_dl_addr;
 reg  [16:0] z80_dl_addr;
-reg  [7:0]  spr_dl_data, bg_dl_data, z80_dl_data;
+reg  [7:0]  spr_dl_data, bg_dl_data, z80_dl_data, adpcm_dl_data;
 always @(posedge clk_sys) begin
-  spr_dl_wr <= 1'b0;
-  bg_dl_wr  <= 1'b0;
-  z80_dl_wr <= 1'b0;
+  spr_dl_wr   <= 1'b0;
+  bg_dl_wr    <= 1'b0;
+  z80_dl_wr   <= 1'b0;
+  adpcm_dl_wr <= 1'b0;
   if (spr_byte_wr) begin
     spr_dl_addr <= spr_local_addr_full[22:0];
     spr_dl_data <= rom_dout;
@@ -405,7 +414,17 @@ always @(posedge clk_sys) begin
     z80_dl_data <= rom_dout;
     z80_dl_wr   <= 1'b1;
   end
+  if (adpcm_byte_wr) begin
+    adpcm_dl_addr <= adpcm_local_addr_full[22:0];
+    adpcm_dl_data <= rom_dout;
+    adpcm_dl_wr   <= 1'b1;
+  end
 end
+
+// CRAM0 download mux: BG then ADPCM (sequential in packed rom; never concurrent)
+wire        cram0_dl_wr   = bg_dl_wr | adpcm_dl_wr;
+wire [22:0] cram0_dl_addr = adpcm_dl_wr ? adpcm_dl_addr : bg_dl_addr;
+wire [7:0]  cram0_dl_data = adpcm_dl_wr ? adpcm_dl_data : bg_dl_data;
 
 // Debug: first SPR byte written (packed 0x120000 / CRAM1 local 0)
 reg [7:0] dbg_gfx_wr_byte0;
@@ -424,7 +443,7 @@ wire [22:0] dbg_gfx_last_wr_addr;
 wire        cram0_por = rst_por;
 wire        cram1_por = rst_por;
 
-// Tile CRAM0 — dedicated (Z80 ROM moved to BRAM in mcatadv_sound)
+// Tile CRAM0 — BG tiles + ADPCM-A ROM @ 0x380000 (Z80 is BRAM in mcatadv_sound)
 wire        gfx_rd_req;
 wire [22:0] gfx_rd_addr;
 wire [15:0] gfx_rd_data;
@@ -436,14 +455,105 @@ wire [22:0] cram0_rd_addr;
 wire [15:0] cram0_rd_data;
 wire        cram0_rd_ack;
 
-assign cram0_rd_req  = gfx_rd_req;
-assign cram0_rd_addr = gfx_rd_addr;
-assign gfx_rd_ack    = cram0_rd_ack;
+// ADPCM ROM port (clk_ym in sound; CDC + single-outstanding arbiter on clk_sys)
+logic        adpcm_rom_req_ym;
+logic [22:0] adpcm_rom_addr_ym;
+logic [15:0] adpcm_rom_data_ym;
+logic        adpcm_rom_ack_ym;
+
+logic        adpcm_req_meta, adpcm_req_sys;
+logic [22:0] adpcm_addr_meta, adpcm_addr_sys;
+logic        cram_busy;
+logic        cram_owner_adpcm;
+logic        adpcm_ack_hold;
+logic [15:0] adpcm_data_hold;
+logic        gfx_pend;
+logic [22:0] gfx_pend_addr;
+logic        cram_issue_pulse;
+logic [22:0] cram_issue_addr;
+
+always @(posedge clk_sys) begin
+  if (reset_core) begin
+    adpcm_req_meta    <= 1'b0;
+    adpcm_req_sys     <= 1'b0;
+    adpcm_addr_meta   <= 23'h0;
+    adpcm_addr_sys    <= 23'h0;
+    cram_busy         <= 1'b0;
+    cram_owner_adpcm  <= 1'b0;
+    adpcm_ack_hold    <= 1'b0;
+    adpcm_data_hold   <= 16'h0;
+    gfx_pend          <= 1'b0;
+    gfx_pend_addr     <= 23'h0;
+    cram_issue_pulse  <= 1'b0;
+    cram_issue_addr   <= 23'h0;
+  end else begin
+    adpcm_req_meta  <= adpcm_rom_req_ym;
+    adpcm_req_sys   <= adpcm_req_meta;
+    adpcm_addr_meta <= adpcm_rom_addr_ym;
+    adpcm_addr_sys  <= adpcm_addr_meta;
+
+    cram_issue_pulse <= 1'b0;
+
+    if (!adpcm_req_sys)
+      adpcm_ack_hold <= 1'b0;
+
+    if (gfx_rd_req) begin
+      gfx_pend      <= 1'b1;
+      gfx_pend_addr <= gfx_rd_addr;
+    end
+
+    if (cram0_rd_ack) begin
+      cram_busy <= 1'b0;
+      if (cram_owner_adpcm) begin
+        adpcm_data_hold  <= cram0_rd_data;
+        adpcm_ack_hold   <= 1'b1;
+        cram_owner_adpcm <= 1'b0;
+      end
+    end
+
+    // One outstanding CRAM read: prefer pending GFX over ADPCM
+    if (!cram_busy) begin
+      if (gfx_pend || gfx_rd_req) begin
+        cram_issue_pulse <= 1'b1;
+        cram_issue_addr  <= gfx_rd_req ? gfx_rd_addr : gfx_pend_addr;
+        gfx_pend         <= 1'b0;
+        cram_owner_adpcm <= 1'b0;
+        cram_busy        <= 1'b1;
+      end else if (adpcm_req_sys && !adpcm_ack_hold) begin
+        cram_issue_pulse <= 1'b1;
+        cram_issue_addr  <= adpcm_addr_sys;
+        cram_owner_adpcm <= 1'b1;
+        cram_busy        <= 1'b1;
+      end
+    end
+  end
+end
+
+assign cram0_rd_req  = cram_issue_pulse;
+assign cram0_rd_addr = cram_issue_addr;
+assign gfx_rd_ack    = cram0_rd_ack & ~cram_owner_adpcm;
 assign gfx_rd_data   = cram0_rd_data;
+
+// CDC ack/data back to clk_ym (clk_pix)
+logic        adpcm_ack_meta;
+logic [15:0] adpcm_data_meta;
+always @(posedge clk_pix) begin
+  if (reset_core) begin
+    adpcm_ack_meta    <= 1'b0;
+    adpcm_rom_ack_ym  <= 1'b0;
+    adpcm_data_meta   <= 16'h0;
+    adpcm_rom_data_ym <= 16'h0;
+  end else begin
+    adpcm_ack_meta    <= adpcm_ack_hold;
+    adpcm_rom_ack_ym  <= adpcm_ack_meta;
+    adpcm_data_meta   <= adpcm_data_hold;
+    adpcm_rom_data_ym <= adpcm_data_meta;
+  end
+end
 
 mcatadv_cram_top #(.CLK_MHZ(80.0)) u_bg_cram (
   .clk(clk_sys), .rst(reset_core), .cram_por(cram0_por),
-  .dl_wr(bg_dl_wr), .dl_addr(bg_dl_addr), .dl_data(bg_dl_data), .dl_ack(),
+  .dl_wr(cram0_dl_wr), .dl_addr(cram0_dl_addr), .dl_data(cram0_dl_data), .dl_ack(),
   .rd_req(cram0_rd_req), .rd_addr(cram0_rd_addr),
   .rd_data(cram0_rd_data), .rd_ack(cram0_rd_ack),
   .dbg_wr_count(dbg_gfx_wr_count), .dbg_last_wr_addr(dbg_gfx_last_wr_addr),
@@ -830,8 +940,7 @@ pin_ddio_clk dram_clk_ddio (
 );
 
 ///////////////////////////////////////////////
-// Sound — Z80 + YM2610 FM (jt10_fm_only). ADPCM-A ROM / engines still stubbed:
-// sample SFX (meow/jump/shot) and drum/bass body come from ADPCM, not FM.
+// Sound — Z80 + YM2610 FM+ADPCM-A (jt10_fm_adpcm). ADPCM-B unused (no ROM).
 ///////////////////////////////////////////////
 
 wire signed [15:0] audio_l_ym, audio_r_ym;
@@ -849,6 +958,10 @@ mcatadv_sound u_sound (
   .z80_dl_wr(z80_dl_wr),
   .z80_dl_addr(z80_dl_addr),
   .z80_dl_data(z80_dl_data),
+  .adpcm_rom_req(adpcm_rom_req_ym),
+  .adpcm_rom_addr(adpcm_rom_addr_ym),
+  .adpcm_rom_data(adpcm_rom_data_ym),
+  .adpcm_rom_ack(adpcm_rom_ack_ym),
   .audio_l(audio_l_ym),
   .audio_r(audio_r_ym)
 );

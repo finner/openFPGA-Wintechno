@@ -167,24 +167,76 @@ wire [ 6:0] flag_ctl;
 wire [ 1:0] div_setting;
 
 wire clk_en_2, clk_en_666, clk_en_111, clk_en_55;
+reg  cen_reg;
+wire [5:0] ch_enable = 6'h3F; // all ADPCM-A channels (mmr ch_enable not in this jt12 rev)
 
 assign debug_view = { 4'd0, flag_B, flag_A, div_setting };
 
+always @(posedge clk) cen_reg <= cen;
+
 generate
 if( use_adpcm==1 ) begin: gen_adpcm
-    // Milestone A (openFPGA-Wintechno): ADPCM engines omitted to fit 5CEBA4.
-    // Keep jt10_acc for stereo FM (+ zeroed ADPCM inputs). Re-enable drvA/drvB later.
-    assign adpcmA_l     = 'd0;
-    assign adpcmA_r     = 'd0;
-    assign adpcmB_l     = 'd0;
-    assign adpcmB_r     = 'd0;
-    assign adpcma_addr  = 'd0;
-    assign adpcma_bank  = 'd0;
-    assign adpcma_roe_n = 'b1;
-    assign adpcmb_addr  = 'd0;
-    assign adpcmb_roe_n = 'b1;
-    assign adpcma_flags = 'd0;
-    assign adpcmb_flag  = 'b0;
+    wire rst_n;
+
+    jt12_rst u_rst(
+        .rst    ( rst   ),
+        .clk    ( clk   ),
+        .rst_n  ( rst_n )
+    );
+
+    jt10_adpcm_drvA u_adpcm_a(
+        .rst_n      ( rst_n         ),
+        .clk        ( clk           ),
+        .cen        ( cen_reg       ),
+        .cen6       ( clk_en_666    ),
+        .cen1       ( clk_en_111    ),
+
+        .addr       ( adpcma_addr   ),
+        .bank       ( adpcma_bank   ),
+        .roe_n      ( adpcma_roe_n  ),
+        .datain     ( adpcma_data   ),
+
+        .atl        ( atl_a         ),
+        .addr_in    ( addr_a        ),
+        .lracl_in   ( lracl         ),
+        .up_start   ( up_start      ),
+        .up_end     ( up_end        ),
+        .up_addr    ( up_addr       ),
+        .up_lracl   ( up_lracl      ),
+
+        .aon_cmd    ( aon_a         ),
+        .up_aon     ( up_aon        ),
+        .flags      ( adpcma_flags  ),
+        .clr_flags  ( flag_ctl[5:0] ),
+
+        .pcm55_l    ( adpcmA_l      ),
+        .pcm55_r    ( adpcmA_r      ),
+        .ch_enable  ( ch_enable     )
+    );
+
+    // ADPCM-B unused by mcatadv (ADPCM-A ROM only); keep engine for register side-effects
+    jt10_adpcm_drvB u_adpcm_b(
+        .rst_n      ( rst_n         ),
+        .clk        ( clk           ),
+        .cen        ( cen_reg       ),
+        .cen55      ( clk_en_55     ),
+        .acmd_on_b  ( acmd_on_b     ),
+        .acmd_rep_b ( acmd_rep_b    ),
+        .acmd_rst_b ( acmd_rst_b    ),
+        .acmd_up_b  ( acmd_up_b     ),
+        .alr_b      ( alr_b         ),
+        .astart_b   ( astart_b      ),
+        .aend_b     ( aend_b        ),
+        .adeltan_b  ( adeltan_b     ),
+        .aeg_b      ( aeg_b         ),
+        .flag       ( adpcmb_flag   ),
+        .clr_flag   ( flag_ctl[6]   ),
+        .addr       ( adpcmb_addr   ),
+        .data       ( adpcmb_data   ),
+        .roe_n      ( adpcmb_roe_n  ),
+        .pcm55_l    ( adpcmB_l      ),
+        .pcm55_r    ( adpcmB_r      )
+    );
 
     assign snd_sample   = zero;
     jt10_acc u_acc(
@@ -204,7 +256,6 @@ if( use_adpcm==1 ) begin: gen_adpcm
         .adpcmA_r   ( adpcmA_r      ),
         .adpcmB_l   ( adpcmB_l      ),
         .adpcmB_r   ( adpcmB_r      ),
-        // combined output
         .left       ( fm_snd_left   ),
         .right      ( fm_snd_right  )
     );
@@ -218,6 +269,8 @@ end else begin : gen_adpcm_no
     assign adpcma_roe_n = 'b1;
     assign adpcmb_addr  = 'd0;
     assign adpcmb_roe_n = 'd1;
+    assign adpcma_flags = 'd0;
+    assign adpcmb_flag  = 'b0;
 end
 endgenerate
 
