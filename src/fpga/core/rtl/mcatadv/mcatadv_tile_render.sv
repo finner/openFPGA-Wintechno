@@ -410,6 +410,7 @@ module mcatadv_tile_render #(
 
   typedef enum logic [4:0] {
     F_IDLE,
+    F_CLEAR_LINE, // linebuf only: wipe wr bank before fetch (kills stale abort garbage)
     // Per-line lineram (rowselect / rowscroll) before tile fetch
     // Per-line lineram (rowselect / rowscroll) before tile fetch.
     // DPRAM is registered: set addr in *ADDR*, capture two states later (same
@@ -424,6 +425,8 @@ module mcatadv_tile_render #(
   } fstate_t;
   fstate_t fstate;
   assign dbg_fstate_live = fstate[3:0];
+
+  logic [8:0]  clear_idx;
 
   logic [5:0]  gfx_col;        // 0..40
   logic [4:0]  vram_tile_x;    // 0..31
@@ -513,11 +516,14 @@ module mcatadv_tile_render #(
         if (fstate != F_IDLE)
           dbg_deadline_miss_count <= dbg_deadline_miss_count + 16'd1;
         gfx_col           <= 6'd0;
+        clear_idx         <= 9'd0;
         fetch_row_latched <= fetch_row;
         scrollx_eff       <= scrollx_base;
         scrolly_eff       <= scrolly_base;
         line_lut_idx      <= fetch_row[8:0] + scrolly_base;
-        if (rowselect_en || rowscroll_en) begin
+        if (USE_LINE_BUFFER)
+          fstate <= F_CLEAR_LINE;
+        else if (rowselect_en || rowscroll_en) begin
           fstate <= F_LINE_ADDR0;
         end else begin
           vram_tile_y <= (fetch_row[8:0] + scrolly_base) >> 4;
@@ -527,6 +533,25 @@ module mcatadv_tile_render #(
         end
       end else unique case (fstate)
         F_IDLE: ; // line fetch kickoff handled above
+
+        F_CLEAR_LINE: begin
+          // Wipe wr_bank so a deadline-aborted prior pass cannot leave mixed columns.
+          lb_waddr <= {7'h0, clear_idx};
+          lb_wdata <= 10'h0;
+          lb_we    <= 1'b1;
+          if (clear_idx == 9'(H_ACT - 1)) begin
+            if (rowselect_en || rowscroll_en) begin
+              fstate <= F_LINE_ADDR0;
+            end else begin
+              vram_tile_y <= (fetch_row_latched[8:0] + scrolly_eff) >> 4;
+              subtile_row <= (fetch_row_latched[8:0] + scrolly_eff) >> 3;
+              row_in_8    <= (fetch_row_latched[8:0] + scrolly_eff);
+              fstate      <= F_VRAM_ADDR_HI;
+            end
+          end else begin
+            clear_idx <= clear_idx + 9'd1;
+          end
+        end
 
         // ---- lineram: 4 bytes/line at VRAM+$1000 (word base 0x800) ----
         // COMMENT_ORDER=1 (default): +0=rowselect(Y), +1=rowscroll(X) per tmap038.cpp

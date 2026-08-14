@@ -46,9 +46,12 @@ module mcatadv_mem (
   input  logic [15:0]  dsw1_in,
   input  logic [15:0]  dsw2_in,
 
-  // Soundlatch write tap (Z80 side not wired this phase; captured so writes don't stall)
+  // Soundlatch write tap (68000 → Z80)
   output logic [7:0]   soundlatch_data,
   output logic         soundlatch_wr,
+  // Soundlatch2 (Z80 → 68000), live from mcatadv_sound
+  input  logic [7:0]   soundlatch2_data,
+  output logic         soundlatch2_rd,
 
   // Debug only: which path produced the last completed iEdb value -- 1 = real SDRAM
   // read (M_ROM), 0 = stub/RAM/IO fallthrough (M_FAST). Lets the diag overlay tell a
@@ -135,12 +138,6 @@ module mcatadv_mem (
   wire dsw2_sel  = (word_addr == WA_DSW2);
   wire wdog_sel  = (word_addr == WA_WDOG);
   wire sndlt_sel = (word_addr == WA_SNDLT);
-
-  // Z80->68000 soundlatch2 lives at byte 0xC00001 (upper byte of word 0x600000).
-  // MAME: map(0xc00001).r("soundlatch2"). With no Z80/YM2610 yet, stub an ack so
-  // the main CPU does not hang polling forever after coin/start sound commands.
-  logic [7:0]  soundlatch2_data;
-  logic [12:0] soundlatch2_timer;
 
   // Tilemap 0/1 vregs (0x200000-0x200005 / 0x300000-0x300005, 3 words each) / vram
   // (0x400000-0x401FFF / 0x500000-0x501FFF, 4096 words each) / palette RAM
@@ -337,21 +334,10 @@ module mcatadv_mem (
 
   assign ram_we = wr_commit && ram_sel;
 
+  // Pulse soundlatch2_rd when 68000 reads the odd byte of 0xC00000 (0xC00001 / LDS).
   always_ff @(posedge clk) begin
-    if (!reset_n) begin
-      soundlatch2_data  <= 8'h00;
-      soundlatch2_timer <= 13'd0;
-    end else begin
-      if (wr_commit && sndlt_sel)
-        soundlatch2_timer <= 13'd4096; // ~50us @ 80MHz stub Z80 turnaround
-      else if (soundlatch2_timer != 13'd0) begin
-        soundlatch2_timer <= soundlatch2_timer - 13'd1;
-        if (soundlatch2_timer == 13'd1)
-          soundlatch2_data <= 8'h01;
-      end
-      if ((mstate == M_FAST) && rwn && sndlt_sel && !udsn)
-        soundlatch2_data <= 8'h00;
-    end
+    if (!reset_n) soundlatch2_rd <= 1'b0;
+    else soundlatch2_rd <= (mstate == M_FAST) && rwn && sndlt_sel && !ldsn;
   end
 
   always_ff @(posedge clk) begin
@@ -399,7 +385,7 @@ module mcatadv_mem (
           // ram_we/vram0_we/.../vidregs_we (all gated on wr_commit) fire this same
           // cycle and commit the write. Soundlatch is a plain stub register, not one
           // of those dedicated write blocks, so it's captured here explicitly.
-          if (sndlt_sel) begin
+          if (sndlt_sel && !ldsn) begin
             soundlatch_data <= oEdb[7:0];
             soundlatch_wr   <= 1'b1;
           end
@@ -437,8 +423,8 @@ module mcatadv_mem (
               iEdb      <= 16'h0C00;  // matches MAME mcatadv_wd_r()'s return value
               wdog_kick <= 1'b1;      // ...and its real side effect: watchdog_reset()
             end
-            // soundlatch2: upper byte of 0xC00000 word (byte addr 0xC00001).
-            else if (sndlt_sel && !udsn) iEdb <= {soundlatch2_data, 8'h00};
+            // soundlatch2: MAME maps read at odd byte 0xC00001 → LDS / data[7:0].
+            else if (sndlt_sel && !ldsn) iEdb <= {8'h00, soundlatch2_data};
             else if (sndlt_sel)          iEdb <= 16'h0000;
             else                iEdb <= 16'hFFFF;   // open-bus stub (video/palette/sprite, etc.)
           end

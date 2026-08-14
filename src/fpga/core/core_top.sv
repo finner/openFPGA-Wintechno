@@ -367,26 +367,29 @@ always @(posedge clk_sys) begin
   end
 end
 
-// ---- GFX download: SPR -> CRAM1, BG0+BG1 -> CRAM0 ----
-// Packed layout: SPR [0x120000,0x620000), BG [0x620000,0x920000). Splitting onto
-// two PSRAM chips removes the hardware-confirmed sprite/tile contention that
-// blacked out / corrupted tile0 when all three clients shared CRAM0.
+// ---- GFX + Z80 download: SPR -> CRAM1, BG -> CRAM0, Z80 -> sound BRAM ----
+localparam [24:0] Z80_START = 25'h100000;
+localparam [24:0] Z80_END   = 25'h120000;
 localparam [24:0] SPR_START = 25'h120000;
-localparam [24:0] SPR_END   = 25'h620000;  // exclusive (= BG_START)
+localparam [24:0] SPR_END   = 25'h620000;
 localparam [24:0] BG_START  = 25'h620000;
-localparam [24:0] BG_END    = 25'h920000;  // exclusive
+localparam [24:0] BG_END    = 25'h920000;
 
+wire        z80_byte_wr = rom_wr && (rom_addr >= Z80_START) && (rom_addr < Z80_END);
 wire        spr_byte_wr = rom_wr && (rom_addr >= SPR_START) && (rom_addr < SPR_END);
 wire        bg_byte_wr  = rom_wr && (rom_addr >= BG_START)  && (rom_addr < BG_END);
 wire [24:0] spr_local_addr_full = rom_addr - SPR_START;
 wire [24:0] bg_local_addr_full  = rom_addr - BG_START;
+wire [24:0] z80_local_addr_full = rom_addr - Z80_START;
 
-reg         spr_dl_wr, bg_dl_wr;
+reg         spr_dl_wr, bg_dl_wr, z80_dl_wr;
 reg  [22:0] spr_dl_addr, bg_dl_addr;
-reg  [7:0]  spr_dl_data, bg_dl_data;
+reg  [16:0] z80_dl_addr;
+reg  [7:0]  spr_dl_data, bg_dl_data, z80_dl_data;
 always @(posedge clk_sys) begin
   spr_dl_wr <= 1'b0;
   bg_dl_wr  <= 1'b0;
+  z80_dl_wr <= 1'b0;
   if (spr_byte_wr) begin
     spr_dl_addr <= spr_local_addr_full[22:0];
     spr_dl_data <= rom_dout;
@@ -396,6 +399,11 @@ always @(posedge clk_sys) begin
     bg_dl_addr <= bg_local_addr_full[22:0];
     bg_dl_data <= rom_dout;
     bg_dl_wr   <= 1'b1;
+  end
+  if (z80_byte_wr) begin
+    z80_dl_addr <= z80_local_addr_full[16:0];
+    z80_dl_data <= rom_dout;
+    z80_dl_wr   <= 1'b1;
   end
 end
 
@@ -416,17 +424,28 @@ wire [22:0] dbg_gfx_last_wr_addr;
 wire        cram0_por = rst_por;
 wire        cram1_por = rst_por;
 
-// Tile BG CRAM0
+// Tile CRAM0 — dedicated (Z80 ROM moved to BRAM in mcatadv_sound)
 wire        gfx_rd_req;
 wire [22:0] gfx_rd_addr;
 wire [15:0] gfx_rd_data;
 wire        gfx_rd_ack;
 wire [15:0] dbg_req_pending_overwrite_count;
+
+wire        cram0_rd_req;
+wire [22:0] cram0_rd_addr;
+wire [15:0] cram0_rd_data;
+wire        cram0_rd_ack;
+
+assign cram0_rd_req  = gfx_rd_req;
+assign cram0_rd_addr = gfx_rd_addr;
+assign gfx_rd_ack    = cram0_rd_ack;
+assign gfx_rd_data   = cram0_rd_data;
+
 mcatadv_cram_top #(.CLK_MHZ(80.0)) u_bg_cram (
   .clk(clk_sys), .rst(reset_core), .cram_por(cram0_por),
   .dl_wr(bg_dl_wr), .dl_addr(bg_dl_addr), .dl_data(bg_dl_data), .dl_ack(),
-  .rd_req(gfx_rd_req), .rd_addr(gfx_rd_addr),
-  .rd_data(gfx_rd_data), .rd_ack(gfx_rd_ack),
+  .rd_req(cram0_rd_req), .rd_addr(cram0_rd_addr),
+  .rd_data(cram0_rd_data), .rd_ack(cram0_rd_ack),
   .dbg_wr_count(dbg_gfx_wr_count), .dbg_last_wr_addr(dbg_gfx_last_wr_addr),
   .dbg_req_pending_overwrite_count(dbg_req_pending_overwrite_count),
   .cram0_a(cram0_a), .cram0_dq(cram0_dq), .cram0_wait(cram0_wait),
@@ -436,7 +455,7 @@ mcatadv_cram_top #(.CLK_MHZ(80.0)) u_bg_cram (
   .cram0_ub_n(cram0_ub_n), .cram0_lb_n(cram0_lb_n)
 );
 
-// Sprite SPR CRAM1 (dedicated; ports named cram0_* inside the module, remapped here)
+// Sprite CRAM1 — dedicated again (no Z80)
 wire        spr_gfx_rd_req;
 wire [22:0] spr_gfx_rd_addr;
 wire [15:0] spr_gfx_rd_data;
@@ -523,8 +542,10 @@ wire [15:0] dsw2_in = 16'hFFFF;
 // mcatadv_top — 68000 + memory map + SDRAM-backed program ROM (Phase 2)
 ///////////////////////////////////////////////
 
-wire [7:0]  soundlatch_data_unused;
-wire        soundlatch_wr_unused;
+wire [7:0]  soundlatch_data;
+wire        soundlatch_wr;
+wire [7:0]  soundlatch2_data;
+wire        soundlatch2_rd;
 wire [23:1] dbg_last_fetch_pc;
 wire [22:0] dbg_fetch_pc_min, dbg_fetch_pc_max;
 wire [15:0] dbg_wdog_kick_count, dbg_wdog_fire_count;
@@ -556,7 +577,8 @@ wire [23:0] dbg_spr_budget_skip_count;
 mcatadv_top u_mcatadv (
   .clk(clk_sys), .rst(reset_core),
   .p1_in(p1_in), .p2_in(p2_in), .dsw1_in(dsw1_in), .dsw2_in(dsw2_in),
-  .soundlatch_data(soundlatch_data_unused), .soundlatch_wr(soundlatch_wr_unused),
+  .soundlatch_data(soundlatch_data), .soundlatch_wr(soundlatch_wr),
+  .soundlatch2_data(soundlatch2_data), .soundlatch2_rd(soundlatch2_rd),
   .dbg_last_fetch_pc(dbg_last_fetch_pc), .dbg_cpu_alive(dbg_cpu_alive),
   .dbg_fetch_count(dbg_fetch_count),
   .dbg_fetch_pc_min(dbg_fetch_pc_min), .dbg_fetch_pc_max(dbg_fetch_pc_max),
@@ -808,11 +830,45 @@ pin_ddio_clk dram_clk_ddio (
 );
 
 ///////////////////////////////////////////////
-// Audio — silent this phase (no YM2610 yet)
+// Sound — Z80 + YM2610 FM (jt10_fm_only). ADPCM-A ROM / engines still stubbed:
+// sample SFX (meow/jump/shot) and drum/bass body come from ADPCM, not FM.
 ///////////////////////////////////////////////
 
-wire signed [15:0] audio_l = 16'sd0;
-wire signed [15:0] audio_r = 16'sd0;
+wire signed [15:0] audio_l_ym, audio_r_ym;
+logic signed [15:0] audio_l_sys, audio_r_sys;
+
+mcatadv_sound u_sound (
+  .clk_sys(clk_sys),
+  .clk_ym(clk_pix),
+  .rst(reset_core),
+  .soundlatch_data(soundlatch_data),
+  .soundlatch_wr(soundlatch_wr),
+  .soundlatch2_rd(soundlatch2_rd),
+  .soundlatch2_data(soundlatch2_data),
+  .soundlatch2_pending(),
+  .z80_dl_wr(z80_dl_wr),
+  .z80_dl_addr(z80_dl_addr),
+  .z80_dl_data(z80_dl_data),
+  .audio_l(audio_l_ym),
+  .audio_r(audio_r_ym)
+);
+
+// YM only → I2S (CDC from clk_pix). Diagnostic latch chirp removed (beta.17):
+// it made coin/jump/shoot all sound identical and masked real FM.
+logic signed [15:0] ym_l_meta, ym_r_meta;
+always @(posedge clk_sys) begin
+  if (reset_core) begin
+    ym_l_meta   <= 16'sh0;
+    ym_r_meta   <= 16'sh0;
+    audio_l_sys <= 16'sh0;
+    audio_r_sys <= 16'sh0;
+  end else begin
+    ym_l_meta   <= audio_l_ym;
+    ym_r_meta   <= audio_r_ym;
+    audio_l_sys <= ym_l_meta;
+    audio_r_sys <= ym_r_meta;
+  end
+end
 
 sound_i2s #(
   .CHANNEL_WIDTH(16),
@@ -820,8 +876,8 @@ sound_i2s #(
 ) sound_i2s (
   .clk_74a(clk_74a),
   .clk_audio(clk_sys),
-  .audio_l(audio_l),
-  .audio_r(audio_r),
+  .audio_l(audio_l_sys),
+  .audio_r(audio_r_sys),
   .audio_mclk(audio_mclk),
   .audio_lrck(audio_lrck),
   .audio_dac(audio_dac)

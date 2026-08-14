@@ -42,10 +42,12 @@ renderer is built and can be checked against MAME's `sprmask` behaviour.
 | Region | Packed offset | Destination |
 |---|---|---|
 | PROG | `0x000000` | SDRAM |
-| Z80 | `0x100000` | not loaded (sound Phase 4) |
-| SPR | `0x120000` | **CRAM1** local 0 (5 MiB) |
+| Z80 | `0x100000` | **BRAM** in `mcatadv_sound` (48 KiB used; rest of image empty) |
+| SPR | `0x120000` | **CRAM1** local 0 (5 MiB, dedicated) |
 | BG0+BG1 | `0x620000` | **CRAM0** local 0 (3 MiB; BG1 at local `0x080000`) |
-| ADPCM | `0x920000` | not loaded (sound Phase 4) |
+| ADPCM | `0x920000` | not loaded yet (FM-only Milestone A; ADPCM next) |
 
-SPR and BG use separate PSRAM chips so tile and sprite fetch never share a
-physical CRAM port (shared-port contention previously corrupted tile0).
+Z80 ROM in BRAM (CRAM0 sharing starved FM). Tile0/1 use linebufs; each line
+start clears the write bank so CRAM deadline aborts cannot leave stale columns
+(beta.15 right-side bands/fragments).
+soundlatch2 auto-acks (0x01) if Z80 is silent ~50µs.

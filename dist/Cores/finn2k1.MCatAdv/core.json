@@ -6,10 +6,10 @@
                 "mcatadv"
             ],
             "shortname": "MCatAdv",
-            "description": "Magical Cat Adventure (Wintechno LINDA) — 68000, tilemaps, sprites. Beta: playable graphics, no sound.",
+            "description": "Magical Cat Adventure (Wintechno LINDA) — 68000, tilemaps, sprites, FM sound (YM2610 via jt10; ADPCM TBD).",
             "author": "finn2k1",
             "url": "https://github.com/finner/openFPGA-Wintechno",
-            "version": "0.3.0-beta.1",
+            "version": "0.3.0-beta.17",
             "date_release": "2026-08-13"
         },
         "framework": {

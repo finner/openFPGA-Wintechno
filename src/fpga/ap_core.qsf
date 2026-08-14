@@ -282,7 +282,7 @@ set_global_assignment -name TIMING_ANALYZER_MULTICORNER_ANALYSIS ON
 
 # Compiler Assignments
 # ====================
-set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"
+set_global_assignment -name OPTIMIZATION_MODE "AGGRESSIVE AREA"
 
 # Analysis & Synthesis Assignments
 # ================================
@@ -292,7 +292,7 @@ set_global_assignment -name DEVICE_FILTER_PIN_COUNT 484
 set_global_assignment -name DEVICE_FILTER_SPEED_GRADE 8
 set_global_assignment -name TOP_LEVEL_ENTITY apf_top
 set_global_assignment -name SYNTH_PROTECT_SDC_CONSTRAINT ON
-set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED
+set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA
 set_global_assignment -name MUX_RESTRUCTURE OFF
 # ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP / PRE_MAPPING_RESYNTHESIS re-enabled: these
 # aren't just QoR polish for fx68k -- without them the huge case-statement microcode
@@ -770,14 +770,17 @@ set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/cpu/fx68k/uaddrPla.sv
 # mcatadv memory system
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_mem.sv
-set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_diag_overlay.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_dpram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_tile_render.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_sprite_render.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_sound.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/sdram/sdram_stock.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/sdram/yunit_sdram_adapter.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mem/psram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mem/mcatadv_cram_top.sv
+
+set_global_assignment -name QIP_FILE core/rtl/cpu/t80/T80_mcatadv.qip
+set_global_assignment -name QIP_FILE core/rtl/jt12/jt10_fm_only.qip
 
 set_global_assignment -name QIP_FILE apf/apf.qip
 set_global_assignment -name QIP_FILE apf/mf_ddio_bidir_12.qip

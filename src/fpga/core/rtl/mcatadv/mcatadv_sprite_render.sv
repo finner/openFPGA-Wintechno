@@ -83,7 +83,8 @@ module mcatadv_sprite_render #(
   // headroom: the character/logo went missing again, meaning the real concurrent
   // non-blank entry count is higher than 512. 1536: retain low-address player parts
   // (head) that 1024 drops during heavy gameplay -- life icons (high addr) stay OK.
-  parameter int SPRITE_CAP = 1536,
+  // 1024 for Cyclone V fit with Z80 sound (1536 drops player head in heavy scenes).
+  parameter int SPRITE_CAP = 1024,
   // CRAM offset of packed spr.rom within CRAM1 (SPR is alone on that chip, local 0).
   parameter logic [22:0] GFX_LOCAL_BASE = 23'h000000,
   // Bandwidth safety net: sprites own CRAM1. Counts *actual* CRAM reads only.

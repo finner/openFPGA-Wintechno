@@ -18,6 +18,8 @@ module mcatadv_top (
 
   output logic [7:0]  soundlatch_data,
   output logic        soundlatch_wr,
+  input  logic [7:0]  soundlatch2_data,
+  output logic        soundlatch2_rd,
 
   // Debug/bridge readback
   output logic [23:1] dbg_last_fetch_pc,
@@ -73,7 +75,7 @@ module mcatadv_top (
   output logic        SDRAM_CKE,
   input  logic        sdram_por,   // true power-on reset for the SDRAM subsystem (P0022-style)
 
-  // Program ROM download (packed game.rom's PROG region only, this phase)
+  // Program ROM download (packed game.rom's PROG region only)
   input  logic         prog_dl_wr,
   input  logic [19:0]  prog_dl_addr,  // WORD address, 0x00000-0x7FFFF
   input  logic [15:0]  prog_dl_data,
@@ -290,7 +292,7 @@ module mcatadv_top (
     .eab(eab)
   );
 
-  // ---- SDRAM bridge: mcatadv_mem's held rd/addr -> stock controller's edge/ready ----
+  // ---- SDRAM bridge: mcatadv_mem's held rd/addr -> stock controller ----
   wire [24:0] sd_addr_w;
   wire        sd_rd_w;
   wire [15:0] sd_dout_w;
@@ -309,22 +311,6 @@ module mcatadv_top (
     .ctl_rd(ctl_rd), .ctl_we(ctl_we), .ctl_dout(ctl_dout), .ctl_ready(ctl_ready)
   );
 
-  // Program-ROM download shares the same SDRAM as the CPU's read path. This phase
-  // only downloads PROG (see core_top.sv); the adapter's sd_wr is unused by the CPU
-  // side, so route the loader's writes directly into the stock controller instead of
-  // fighting the read-only adapter above -- simplest correct thing while there's a
-  // single writer (the loader) and a single reader (the CPU), never concurrent because
-  // the caller holds the CPU (and therefore mem_reset_n / mcatadv_mem's whole FSM) in
-  // reset for the entire download, same invariant Wolf-unit relies on for its own
-  // shared-SDRAM download path.
-  // sdram_stock's addr is a BYTE address (addr[0]=0 for 16-bit access) -- prog_dl_addr
-  // is a WORD index, so it needs the same word->byte left-shift the read side already
-  // does (yunit_sdram_adapter.sv: ctl_addr <= {sd_addr[23:0],1'b0}). A prior version
-  // passed prog_dl_addr straight through unshifted: since sdram_stock's row (addr[13:1])
-  // and column (addr[22:14]) never look at addr[0], every consecutive pair of PROG
-  // words collided on the same physical row (word N's write clobbered by word N+1's),
-  // and unshifted addresses only spanned half the range the correctly-shifted read side
-  // could reach -- root cause of the CPU reading 0xFFFF back at the reset vector.
   sdram_stock u_sdram (
     .init(sdram_por), .clk(clk),
     .addr(prog_dl_wr ? {5'b0, prog_dl_addr[18:0], 1'b0} : ctl_addr),
@@ -363,6 +349,7 @@ module mcatadv_top (
     .sd_ack(sd_ack_w), .sdram_ready(sdram_ready_w),
     .p1_in(p1_in), .p2_in(p2_in), .dsw1_in(dsw1_in), .dsw2_in(dsw2_in),
     .soundlatch_data(soundlatch_data), .soundlatch_wr(soundlatch_wr),
+    .soundlatch2_data(soundlatch2_data), .soundlatch2_rd(soundlatch2_rd),
     .dbg_took_rom(dbg_took_rom),
     .vram0_rd_addr(vram0_rd_addr_w), .vram0_rd_data(vram0_rd_data_w),
     .vram1_rd_addr(vram1_rd_addr_w), .vram1_rd_data(vram1_rd_data_w),
@@ -443,8 +430,10 @@ module mcatadv_top (
   wire [23:0] tile0_rgb, tile1_rgb;
   wire [1:0]  tile0_pri, tile1_pri;
   wire        tile0_opaque, tile1_opaque;
+  // Linebuf + Z80 BRAM: FB does not fit with 48KiB ROM. Clear wr bank every line
+  // start so CRAM deadline aborts cannot leave stale columns (beta.15 right-side mess).
   mcatadv_tile_render #(.H_ACT(320), .V_ACT(224), .GFX_LOCAL_BASE(23'h000000),
-                        .FORCE_GLOBAL_SCROLL(1'b1)) u_tile0 (
+                        .USE_LINE_BUFFER(1'b1), .FORCE_GLOBAL_SCROLL(1'b1)) u_tile0 (
     .clk_sys(clk), .rst(sys_rst),
     .line_start_pulse(line_start_pulse), .vblank_pulse(frame_start_pulse),
     .vram_rd_addr(vram0_rd_addr_w), .vram_rd_data(vram0_rd_data_w),
