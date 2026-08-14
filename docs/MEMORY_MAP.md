@@ -1,18 +1,19 @@
 # ROM layout — Magical Cat Adventure / Catt
 
-Unified packed image for `mcatadv` (World), `mcatadvj` (Japan), and `catt` (Japan). Region sizes match
-the larger of the two sets; smaller ROMs are padded with `0xFF`.
+Unified packed image for `mcatadv`, `mcatadvj`, and `catt`. Region sizes match
+the largest set; smaller ROMs are padded with `0xFF`. See [ROMSETS.md](ROMSETS.md)
+for zip files, clone merge rules, and Pocket test status.
 
 ## Source regions (MAME `src/mame/misc/mcatadv.cpp`)
 
-| MAME region | mcatadv | catt | Notes |
+| MAME region | mcatadv (World) | mcatadvj (Japan) | catt (Japan) |
 |---|---|---|---|
-| `maincpu` | mca-u30e/u29e (1 MiB) | u30/u29 (Japan) | catt-u30/u29 | interleaved |
-| `soundcpu` | u9.bin (128 KiB) | same | same (parent) | shared |
-| `sprdata` | 5 MiB w/ 1 MiB FF gap after u84/u85 | u86/u87 in pair 3 | u84/u85 fill gap | |
-| `bg0` | mca-u58 (512 KiB) | same (parent) | u58 (1 MiB) | pack always 1 MiB |
-| `bg1` | mca-u60/61/100 (2.5 MiB) | u100.bin differs | same (parent) | |
-| `ymsnd:adpcma` | mca-u53 (512 KiB) | same (parent) | u53 (1 MiB) | pack always 1 MiB |
+| `maincpu` | mca-u30e/u29e | u30/u29 | catt-u30/u29 |
+| `soundcpu` | u9.bin | same (parent) | same (parent) |
+| `sprdata` | 512K u84/u85 + 1 MiB FF gap | u86/u87 pair 3 | 1 MiB u84/u85, no gap |
+| `bg0` | mca-u58 512 KiB → pad | same (parent) | u58 1 MiB |
+| `bg1` | mca-u60/61/100 | u100 differs | same (parent) |
+| `ymsnd:adpcma` | mca-u53 512 KiB → pad | same (parent) | u53 1 MiB |
 
 CRC catalogs live in `scripts/build_mcatadv_roms.py` (`GAMES`).
 

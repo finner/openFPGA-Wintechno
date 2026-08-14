@@ -4,35 +4,51 @@ Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure
 
 **Core version:** `0.3.0-beta.18` (2026-08-14)
 
+## Supported games
+
+| Pocket title | MAME set | Packed ROM |
+|---|---|---|
+| Magical Cat Adventure (World) | `mcatadv` | `game.rom` |
+| Magical Cat Adventure (Japan) | `mcatadvj` | `mcatadvj.rom` |
+| Catt (Japan) | `catt` | `catt.rom` |
+
+Full ROM-set details, zip requirements, and clone/parent merge rules:
+**[docs/ROMSETS.md](docs/ROMSETS.md)**.
+
+Build all three from MAME zips in `roms/`:
+
+```bash
+python3 scripts/build_mcatadv_roms.py
+```
+
 ## Status
 
 | Component | Status |
 |-----------|--------|
-| 68000 (fx68k) + program ROM in SDRAM | Working — boots, runs levels |
+| 68000 (fx68k) + program ROM in SDRAM | Working — boots, runs levels (all 3 sets) |
 | Tilemaps (038-style) + sprites + palette | Working — title, select, Forest card, gameplay |
 | Sprite line throughput (word cache / skips) | Working — full ADVENTURE ribbon, papyrus, menu text |
-| Z80 + YM2610 FM (jt10) | Working — background music / FM channels |
-| YM2610 ADPCM-A samples | Wired — ROM in CRAM0 @ `0x380000`; needs Pocket verify (SFX / drums) |
+| Z80 + YM2610 FM (jt10) | Working — background music on Pocket |
+| YM2610 ADPCM-A samples | **Not working on hardware** — jump/shoot/coin/meow SFX silent |
 | Pocket I2S | Working |
 
-### Known issues (0.3.0-beta.18)
+### Known issues (0.3.0-beta.18, Pocket-tested)
 
-- **ADPCM-A untested on hardware** — engines + CRAM0 fetch path fit at ~100% ALMs; confirm meow/jump/shot and bass/drums
+- **No sample SFX** — FM music plays but ADPCM-A samples (jump, shoot, coin, meow, drum/bass body) are silent on all three ROM sets; ADPCM engines + CRAM0 fetch are in the bitstream but need debug
+- **Level 1 opening glitch** — brief instant graphical corruption at the very start of level 1 on World, Japan, and Catt; may appear elsewhere later
 - Occasional tile/sprite glitches under heavy mid-level load (linebuf deadline / sprite budget)
 - Tile vs sprite priority is simplified vs MAME
-- SSG (jt49) still omitted for fit
+- SSG (jt49) omitted for Cyclone V fit (~100% ALMs)
 
 ## Hardware
 
 - **CPU:** 68000 @ ~16 MHz (Wolf PLL shell)
 - **Sound:** Z80 @ 4 MHz + YM2610 (FM + ADPCM-A via jt10; ADPCM-B unused)
 - **Video:** Two NEC 038 tilemaps (512×512, 16×16 tiles, lineram rowscroll/rowselect) + Face FX1037 sprites, 320×224 visible
-- **ROM layout:** See [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md) and `scripts/build_mcatadv_roms.py`
-  - Games: **Magical Cat Adventure (World)**, **Magical Cat Adventure (Japan)**, **Catt (Japan)**
+- **ROM layout:** [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md) · packer: `scripts/build_mcatadv_roms.py`
   - Z80 program ROM → on-chip BRAM (48 KiB used)
   - BG tiles → CRAM0 local 0 (BG1 @ `0x100000`); ADPCM-A → CRAM0 local `0x380000`
   - Sprites → CRAM1
-  - Pack: `python3 scripts/build_mcatadv_roms.py` (clones pull shared ROMs from `roms/mcatadv.zip`)
 
 ## Build
 
@@ -44,18 +60,13 @@ Requires Docker Desktop (Apple Silicon: `didiermalenfant/quartus:22.1-apple-sili
 
 Output: `dist/Cores/finn2k1.MCatAdv/bitstream.rbf_r`
 
-After building, copy `dist/` to the Pocket SD card root (or only `Cores/finn2k1.MCatAdv/`).
-
 ## Install
 
 1. Copy `dist/Cores/finn2k1.MCatAdv/` to the SD card under `Cores/`.
-2. Copy `dist/Assets/mcatadv/finn2k1.MCatAdv/` (instance JSONs + packed ROMs) under `Assets/mcatadv/`. **ROM binaries not included in git** — build from MAME zips with `python3 scripts/build_mcatadv_roms.py`.
+2. Copy `dist/Assets/mcatadv/finn2k1.MCatAdv/` (instance JSONs + packed ROMs) under `Assets/mcatadv/`. **ROM binaries not in git** — run `python3 scripts/build_mcatadv_roms.py` after placing MAME zips in `roms/`.
 3. Copy `dist/Platforms/mcatadv.json` under `Platforms/` if needed.
-4. Eject SD, open Analogue Pocket → openFPGA → **Magical Cat Adventure** → pick a game:
-   - Magical Cat Adventure (World) — `game.rom`
-   - Magical Cat Adventure (Japan) — `mcatadvj.rom`
-   - Catt (Japan) — `catt.rom`
-5. If you updated the bitstream, switch to another core and back (or power-cycle) so the Pocket reloads it.
+4. Eject SD → openFPGA → **Magical Cat Adventure** → pick a game (see table above).
+5. After a bitstream update, switch cores or power-cycle so the Pocket reloads it.
 
 ## Controls
 
@@ -65,10 +76,11 @@ Standard Pocket mapping (active-low, MAME layout): d-pad, A/B fire/jump, Start, 
 
 ```
 dist/Cores/finn2k1.MCatAdv/   Pocket core package (bitstream, core.json, …)
-docs/                         Bring-up notes, memory map
+dist/Assets/mcatadv/…/         Instance JSONs (ROMs built locally)
+docs/ROMSETS.md               Supported MAME sets + Pocket test notes
+docs/MEMORY_MAP.md            Packed image layout
 scripts/build.sh              Quartus via Docker
-scripts/build_mcatadv_roms.py Pack ROMs for SDRAM download
-src/fpga/apf/                 openFPGA bridge (from Pocket framework)
+scripts/build_mcatadv_roms.py Pack ROMs from MAME zips
 src/fpga/core/                Core top + mcatadv RTL
 src/fpga/core/rtl/jt12/       JT12 YM2610 (FM + ADPCM-A QIP)
 src/fpga/core/rtl/cpu/t80/    T80 Z80
