@@ -16,11 +16,14 @@ trap cleanup EXIT
 
 mkdir -p "$OUT_DIR" \
   "$STAGE/Cores/finn2k1.MCatAdv" \
-  "$STAGE/Platforms" \
+  "$STAGE/Platforms/_images" \
   "$STAGE/Assets/mcatadv/finn2k1.MCatAdv"
 
 cp -f "$CORE_DIR"/* "$STAGE/Cores/finn2k1.MCatAdv/"
 cp -f "$ROOT/dist/Platforms/mcatadv.json" "$STAGE/Platforms/"
+if [[ -f "$ROOT/dist/Platforms/_images/mcatadv.bin" ]]; then
+  cp -f "$ROOT/dist/Platforms/_images/mcatadv.bin" "$STAGE/Platforms/_images/"
+fi
 cp -f "$ROOT/dist/Assets/mcatadv/finn2k1.MCatAdv/"*.json \
   "$STAGE/Assets/mcatadv/finn2k1.MCatAdv/"
 find "$STAGE" -name '.DS_Store' -delete

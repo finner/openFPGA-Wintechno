@@ -9,8 +9,8 @@
             "description": "Magical Cat Adventure / Catt (Wintechno LINDA). Three ROM sets; FM music OK; ADPCM SFX TBD.",
             "author": "finn2k1",
             "url": "https://github.com/finner/openFPGA-Wintechno",
-            "version": "0.3.0-beta.26",
-            "date_release": "2026-08-14"
+            "version": "0.3.0-beta.27",
+            "date_release": "2026-08-16"
         },
         "framework": {
             "target_product": "Analogue Pocket",
