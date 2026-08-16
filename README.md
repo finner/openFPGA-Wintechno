@@ -62,11 +62,17 @@ Output: `dist/Cores/finn2k1.MCatAdv/bitstream.rbf_r`
 
 ## Install
 
+**Release zip** (recommended): download [`finn2k1.MCatAdv_0.3.0-beta.26_20260814.zip`](https://github.com/finner/openFPGA-Wintechno/releases/tag/v0.3.0-beta.26) and unzip onto the **root** of the Pocket SD card (merge `Cores/`, `Platforms/`, `Assets/`). Then add packed ROMs under `Assets/mcatadv/finn2k1.MCatAdv/` (see below).
+
+Or copy from a local build:
+
 1. Copy `dist/Cores/finn2k1.MCatAdv/` to the SD card under `Cores/`.
-2. Copy `dist/Assets/mcatadv/finn2k1.MCatAdv/` (instance JSONs + packed ROMs) under `Assets/mcatadv/`. **ROM binaries not in git** — run `python3 scripts/build_mcatadv_roms.py` after placing MAME zips in `roms/`.
+2. Copy `dist/Assets/mcatadv/finn2k1.MCatAdv/` (instance JSONs + packed ROMs) under `Assets/mcatadv/`. **ROM binaries not in git / not in the release zip** — run `python3 scripts/build_mcatadv_roms.py` after placing MAME zips in `roms/`.
 3. Copy `dist/Platforms/mcatadv.json` under `Platforms/` if needed.
 4. Eject SD → openFPGA → **Magical Cat Adventure** → pick a game (see table above).
 5. After a bitstream update, switch cores or power-cycle so the Pocket reloads it.
+
+Rebuild the install zip locally with `./scripts/package_release.sh` (output under `releases/`).
 
 ## Controls
 
