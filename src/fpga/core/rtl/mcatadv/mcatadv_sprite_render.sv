@@ -121,8 +121,7 @@ module mcatadv_sprite_render #(
   output logic [22:0]  gfx_rd_addr,
   input  logic [15:0]  gfx_rd_data,
   input  logic         gfx_rd_ack,
-  // High for the whole line fetch (mask clear / decode / palette too), not just
-  // CRAM pulses — so ADPCM cannot sneak onto CRAM1 between sprite columns.
+  // Reserve CRAM1 from late mask clear through the last sprite column.
   output logic         spr_fetch_busy,
 
   // Dedicated palette read port (mcatadv_mem.sv's u_pal3 -- sprites need their own,
@@ -326,12 +325,14 @@ module mcatadv_sprite_render #(
   // disp_row[0]/fetch_line_next[0] parity scheme still had both domains touching
   // the same bank on the same scanline -> columns read before the fetch reached
   // them showed stale pixels ("CRT softness" on sprites).
-  (* ramstyle = "no_rw_check" *) logic [24:0] linebuf0 [0:319];
-  (* ramstyle = "no_rw_check" *) logic [24:0] linebuf1 [0:319];
+  // Store opaque + native GRB555. One write port and one registered
+  // pixel read per bank fit each scanline in a single M10K.
+  (* ramstyle = "M10K, no_rw_check" *) logic [15:0] linebuf0 [0:319];
+  (* ramstyle = "M10K, no_rw_check" *) logic [15:0] linebuf1 [0:319];
   logic        wr_bank, ready_bank;
   logic        lb_we;
-  logic [9:0]  lb_waddr;
-  logic [24:0] lb_wdata;
+  logic [8:0]  lb_waddr;
+  logic [15:0] lb_wdata;
   logic [9:0]  fetch_row_latched;
   // MAME priline&0x10: first opaque sprite at a column blocks later sprites.
   logic        spr_mask [0:319];
@@ -354,21 +355,24 @@ module mcatadv_sprite_render #(
       ready_row_line  <= ready_row_pix;
     end
   end
-  logic [24:0] disp_entry;
+  logic [15:0] pixel0, pixel1;
+  logic pixel_bank, pixel_valid;
   wire spr_row_ok = (ready_row_line == disp_row);
   always_ff @(posedge clk_pix) begin
-    if (disp_col < H_ACT[9:0] && spr_row_ok)
-      disp_entry <= ready_bank_line ? linebuf1[disp_col] : linebuf0[disp_col];
-    else
-      disp_entry <= 25'h0;
+    if (disp_col < H_ACT[9:0]) begin
+      pixel0 <= linebuf0[disp_col[8:0]];
+      pixel1 <= linebuf1[disp_col[8:0]];
+    end
+    pixel_bank <= ready_bank_line;
+    pixel_valid <= disp_col < H_ACT[9:0] && spr_row_ok;
   end
-  assign disp_opaque = disp_entry[24];
-  assign disp_rgb    = disp_entry[23:0];
+  wire [15:0] disp_entry = !pixel_valid ? 16'h0 : pixel_bank ? pixel1 : pixel0;
+  assign disp_opaque = disp_entry[15];
 
   // xGRB_555 -> 8-bit/channel RGB, same expansion as mcatadv_tile_render.
-  wire [7:0] pal_r8 = {pal_rd_data[9:5],   pal_rd_data[9:7]};
-  wire [7:0] pal_g8 = {pal_rd_data[14:10], pal_rd_data[14:12]};
-  wire [7:0] pal_b8 = {pal_rd_data[4:0],   pal_rd_data[4:2]};
+  assign disp_rgb = {disp_entry[9:5],   disp_entry[9:7],
+                     disp_entry[14:10], disp_entry[14:12],
+                     disp_entry[4:0],   disp_entry[4:2]};
 
   // ---- prescan: runs once per frame (after the buffer copy finishes, using the
   // ample blanking budget), scans the FULL 2048-entry active-half range exactly like
@@ -382,20 +386,21 @@ module mcatadv_sprite_render #(
   assign dbg_active_count = active_count;
 
   typedef enum logic [2:0] {
-    P_IDLE, P_ENTRY_ADDR, P_ENTRY_W0, P_ENTRY_W1, P_ENTRY_W2, P_ENTRY_W3, P_CHECK
+    P_IDLE, P_ENTRY_ADDR, P_ENTRY_W0, P_ENTRY_W1, P_ENTRY_W2, P_ENTRY_W3, P_LATCH, P_CHECK
   } pstate_t;
   pstate_t pstate;
 
   logic [11:0] pentry_idx;   // 0..2047, the FULL range (see header comment)
   logic [13:0] pentry_base;
-  logic [15:0] pw0, pw1, pw2;
+  logic [15:0] pw0, pw1, pw2, pw3;
   logic        prescan_we;
   logic [11:0] prescan_waddr;
   logic [63:0] prescan_wdata;
 
-  // Combinational decode of the word3 currently on scan_rd_data (P_CHECK cycle).
-  wire signed [10:0] chk_y = $signed({scan_rd_data[9], scan_rd_data[9:0]});
-  wire [7:0]         chk_h = {scan_rd_data[15:12], 4'h0};
+  // Keep the display RAM read off the visibility test's carry chains.
+  // Copy + 7 clocks/entry is under 48k clocks, before row 0 at 12*5060.
+  wire signed [10:0] chk_y = $signed({pw3[9], pw3[9:0]});
+  wire [7:0]         chk_h = {pw3[15:12], 4'h0};
   wire signed [16:0] chk_world_y = 17'(chk_y) - global_y;
 
   always_ff @(posedge clk_sys) begin
@@ -446,6 +451,10 @@ module mcatadv_sprite_render #(
         end
         P_ENTRY_W3: begin
           pw2    <= scan_rd_data;
+          pstate <= P_LATCH;
+        end
+        P_LATCH: begin
+          pw3    <= scan_rd_data;
           pstate <= P_CHECK;
         end
         P_CHECK: begin
@@ -457,21 +466,21 @@ module mcatadv_sprite_render #(
           // Also skip vertically off-screen sprites (top >= V_ACT or bottom <= 0).
           // Caching those only burns per-line scan time and was a major cause of
           // missing the line deadline for high-Y (top-of-screen) sprites.
-          if (scan_rd_data != pw0
+          if (pw3 != pw0
               && active_count_next != SPRITE_CAP[11:0]
               && chk_h != 8'h0
               && chk_world_y < 17'(V_ACT)
               && (chk_world_y + 17'(chk_h)) > 17'sd0) begin
             prescan_we        <= 1'b1;
             prescan_waddr     <= active_count_next;
-            prescan_wdata     <= {pw0, pw1, pw2, scan_rd_data};
+            prescan_wdata     <= {pw0, pw1, pw2, pw3};
             active_count_next <= active_count_next + 12'd1;
             dbg_entries_found <= dbg_entries_found + 16'd1;
             dbg_last_entry_w0 <= pw0;
             dbg_last_entry_w1 <= pw1;
             dbg_last_entry_w2 <= pw2;
-            dbg_last_entry_w3 <= scan_rd_data;
-          end else if (scan_rd_data != pw0 && active_count_next == SPRITE_CAP[11:0]) begin
+            dbg_last_entry_w3 <= pw3;
+          end else if (pw3 != pw0 && active_count_next == SPRITE_CAP[11:0]) begin
             // Real (non-blank) entry found, but the cache was already full this
             // frame -- silently dropped by the line above. See dbg_cap_drop_count
             // port comment.
@@ -506,7 +515,11 @@ module mcatadv_sprite_render #(
     S_NEXT_COL, S_NEXT_ENTRY
   } sstate_t;
   sstate_t sstate;
-  assign spr_fetch_busy = (sstate != S_IDLE);
+  logic [8:0] mask_clear_idx;
+  // The first 256 of 320 mask clears never touch CRAM. Leave at least
+  // 64 clocks for a final audio read (~30 clocks) before sprite fetches.
+  assign spr_fetch_busy = (sstate != S_IDLE) &&
+                          !(sstate == S_CLEAR_MASK && !mask_clear_idx[8]);
 
   // Decoded per-entry fields
   logic [5:0]  s_pen;
@@ -524,12 +537,11 @@ module mcatadv_sprite_render #(
   logic [24:0] px_offset;        // tileno*256 + row*width + col (pixel units)
   logic [15:0] gfx_word;
   logic [3:0]  px_nibble;
-  logic [8:0]  mask_clear_idx;
   logic [9:0]  line_cram_reads;   // see SPR_LINE_BUDGET above (need >8 bits for 480)
   // Cache of the last CRAM word for this sprite row: 4 consecutive cols share one
   // 16-bit word (4bpp). Avoids 3 of 4 CRAM round-trips on dense opaque runs.
   logic        gfx_word_valid;
-  logic [22:0] gfx_word_key;      // px_offset[24:2] of the cached word
+  logic [6:0] gfx_word_col;
 
   // Purely combinational per-cycle recomputation (based on already-registered values
   // from previous cycles) -- avoids mixing blocking assignment into the clocked
@@ -552,7 +564,9 @@ module mcatadv_sprite_render #(
                           + (25'(s_row) * 25'(s_width))
                           + 25'(col);
   wire [22:0] gfx_key_v   = px_offset_v[24:2];
-  wire        gfx_cache_hit = gfx_word_valid && (gfx_word_key == gfx_key_v);
+  // Each row starts on a 16-pixel boundary and S_ROW_CALC invalidates
+  // the cache. Compare columns only, keeping the multiply off the request enable.
+  wire        gfx_cache_hit = gfx_word_valid && (gfx_word_col == col[8:2]);
   wire [22:0] gfx_rd_addr_v = GFX_LOCAL_BASE + {gfx_key_v, 1'b0};
 
   // Selects the correct nibble from a WORD-aligned gfx_rd_data fetch. gfx_rd_addr
@@ -606,10 +620,9 @@ module mcatadv_sprite_render #(
 
         S_CLEAR_MASK: begin
           spr_mask[mask_clear_idx] <= 1'b0;
-          if (wr_bank)
-            linebuf1[mask_clear_idx[8:0]] <= 25'h0;
-          else
-            linebuf0[mask_clear_idx[8:0]] <= 25'h0;
+          lb_we    <= 1'b1;
+          lb_waddr <= mask_clear_idx;
+          lb_wdata <= 16'h0;
           if (mask_clear_idx == 9'd319) begin
             entry_idx <= 12'd0;
             sstate    <= S_ENTRY_FETCH;
@@ -684,7 +697,7 @@ module mcatadv_sprite_render #(
         S_GFX_WAIT: begin
           if (gfx_rd_ack) begin
             gfx_word       <= gfx_rd_data;
-            gfx_word_key   <= px_offset[24:2];
+            gfx_word_col   <= col[8:2];
             gfx_word_valid <= 1'b1;
             sstate         <= S_PAL_ADDR;
           end
@@ -705,8 +718,8 @@ module mcatadv_sprite_render #(
           // MAME: first opaque sprite pixel at this X blocks later sprites.
           // Pen already known non-zero from S_PAL_ADDR gate.
           if (drawx_valid && !spr_mask[drawxpos[8:0]]) begin
-            lb_waddr <= drawxpos;
-            lb_wdata <= {1'b1, pal_r8, pal_g8, pal_b8};
+            lb_waddr <= drawxpos[8:0];
+            lb_wdata <= {1'b1, pal_rd_data[14:0]};
             lb_we    <= 1'b1;
             spr_mask[drawxpos[8:0]] <= 1'b1;
             dbg_heartbeat <= dbg_heartbeat + 16'd1;

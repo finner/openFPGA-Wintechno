@@ -39,6 +39,8 @@ module jt10_adpcm_cnt(
     output     [ 3:0] bank,
     output            sel,
     output            roe_n,
+    output            active,
+    input             data_valid,
     output            decon,
     output            clr,      // inform the decoder that a new section begins
     // Flags
@@ -68,7 +70,10 @@ assign sel      = addr1[0];
 assign bank     = bank1;
 assign roe_n    = roe_n1;
 assign clr      = clr1;
-assign decon    = decon1;
+// Expose the address on every visit, including the five visits between
+// decode strobes. A late read must not mutate this voice's ADPCM predictor.
+assign active   = on1 && !done1;
+assign decon    = decon1 && data_valid;
 
 // Two cycles early:  0            0             1            1             2            2             3            3             4            4             5            5
 wire active5 = (en_ch[1] && cur_ch[4]) || (en_ch[2] && cur_ch[5]) || (en_ch[2] && cur_ch[0]) || (en_ch[3] && cur_ch[1]) || (en_ch[4] && cur_ch[2]) || (en_ch[5] && cur_ch[3]);//{ cur_ch[3:0], cur_ch[5:4] } == en_ch;
@@ -82,6 +87,7 @@ always @(posedge clk or negedge rst_n)
         zero      <= 6'd1;
         done_sr   <= ~6'd0;
         last_done <= ~6'd0;
+        set_flags <= 6'd0;
     end else if(cen) begin
         zero    <= { zero[0], zero[5:1] };
         done_sr <= { done1, done_sr[5:1]};
@@ -131,6 +137,11 @@ always @(posedge clk or negedge rst_n)
         end4   <= 'd0;     end5 <= 'd0;     end6 <= 'd0;
         skip1  <= 'd0;    skip2 <= 'd0;    skip3 <= 'd0;
         skip4  <= 'd0;    skip5 <= 'd0;    skip6 <= 'd0;
+        {on1,on2,on3,on4,on5,on6} <= 6'b0;
+        {clr1,clr2,clr3,clr4,clr5,clr6} <= 6'b0;
+        roe_n1 <= 1'b1;
+        decon1 <= 1'b0;
+        sumup6 <= 1'b0;
     end else if( cen ) begin
         addr2  <= addr1;
         on2    <= aoff ? 1'b0 : (aon | (on1 && ~done1));
@@ -138,7 +149,9 @@ always @(posedge clk or negedge rst_n)
         start2 <=  (up_start && up1) ? addr_in[11:0] : start1;
         end2   <=  (up_end   && up1) ? addr_in[11:0] : end1;
         bank2  <=  (up_start && up1) ? addr_in[15:12] : bank1;
-        skip2  <= skip1;
+        // Reuse the key-on "do not increment" bit to retry a missed
+        // nibble on this channel's next decode slot, even at end-of-sample.
+        skip2  <= skip1 || (decon1 && !data_valid);
 
         addr3  <= addr2; // clr2 ? {start2,9'd0} : addr2;
         on3    <= on2;
@@ -159,7 +172,7 @@ always @(posedge clk or negedge rst_n)
         addr5  <= addr4;
         on5    <= on4;
         clr5   <= clr4;
-        done5  <= addr4[20:9] == end4 && addr4[8:0]==~9'b0 && ~(clr4 && on4);
+        done5  <= addr4[20:9] == end4 && addr4[8:0]==~9'b0 && !skip4 && ~(clr4 && on4);
         start5 <= start4;
         end5   <= end4;
         bank5  <= bank4;

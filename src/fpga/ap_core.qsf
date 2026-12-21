@@ -308,6 +308,8 @@ set_global_assignment -name SAFE_STATE_MACHINE OFF
 # Fitter Assignments
 # ==================
 set_global_assignment -name DEVICE 5CEBA4F23C8
+# Default placement missed fast-corner hold on the ADPCM pipeline.
+set_global_assignment -name SEED 2
 set_global_assignment -name ERROR_CHECK_FREQUENCY_DIVISOR 256
 set_global_assignment -name STRATIXV_CONFIGURATION_SCHEME "PASSIVE SERIAL"
 set_global_assignment -name CRC_ERROR_OPEN_DRAIN ON

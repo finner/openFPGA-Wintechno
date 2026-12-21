@@ -8,7 +8,7 @@
 //   IO  80         r: soundlatch   w: soundlatch2
 //
 // clk_ym = 8 MHz (clk_pix). Z80 CEN ÷2 → 4 MHz.
-// Z80 program ROM: 48 KiB BRAM (packed image bytes past 0xC000 are empty).
+// Z80 program ROM: 64 KiB BRAM (16 KiB banks 0, 1, 2 and 4).
 // CRAM0 sharing starved the Z80 and left FM silent; BRAM gives 1-cycle fetches.
 `default_nettype none
 
@@ -29,17 +29,15 @@ module mcatadv_sound (
   input  logic [16:0]  z80_dl_addr,
   input  logic [7:0]   z80_dl_data,
 
-  // ADPCM-A ROM (CRAM1 @ 0x500000), level req until ack
+  // ADPCM-A ROM: local byte offset, one outstanding toggle transaction.
   output logic         adpcm_rom_req,
-  output logic [22:0]  adpcm_rom_addr,
+  output logic [19:0]  adpcm_rom_addr,
   input  logic [15:0]  adpcm_rom_data,
   input  logic         adpcm_rom_ack,
 
   output logic signed [15:0] audio_l,
   output logic signed [15:0] audio_r
 );
-  localparam int Z80_ROM_BYTES = 49152; // 0xC000
-
   // ---- enables ----
   logic cen_div;
   always_ff @(posedge clk_ym) begin
@@ -57,7 +55,7 @@ module mcatadv_sound (
   logic        z80_wait_n;
   logic        nmi_req;
 
-  T80s #(.T2Write(1)) u_z80 (
+  T80s u_z80 ( // T2Write defaults to 1
     .RESET_n(~rst),
     .CLK(clk_ym),
     .CEN(z80_cen),
@@ -73,6 +71,7 @@ module mcatadv_sound (
     .RFSH_n(z80_rfsh_n),
     .HALT_n(z80_halt_n),
     .BUSAK_n(z80_busak_n),
+    .OUT0(1'b0),
     .A(z80_a),
     .DI(z80_di),
     .DO(z80_do)
@@ -251,22 +250,50 @@ module mcatadv_sound (
   wire [16:0] rom_off_bank  = {rom_bank, 14'h0} + {1'b0, (z80_a - 16'h4000)};
   wire [16:0] rom_off       = rom_fixed_sel ? rom_off_fixed : rom_off_bank;
 
-  // ---- 48 KiB program ROM BRAM (dual-clock: fill on clk_sys, fetch on clk_ym) ----
-  (* ramstyle = "no_rw_check" *) logic [7:0] z80_rom [0:Z80_ROM_BYTES-1];
+  // Bank 4 contains the effect lookup table and sequences. Skip empty bank
+  // 3 and pack five bytes per M10K word: 52 blocks instead of 64.
+  localparam int ROM_WORDS = (65536 + 4) / 5;
+  (* ramstyle = "M10K, no_rw_check", max_depth = 1024 *)
+  logic [39:0] z80_rom [0:ROM_WORDS-1];
+  logic [31:0] dl_shift;
+  logic [13:0] dl_word;
+  logic [2:0] dl_lane;
+
+  // The APF loader streams ascending byte addresses while rst is asserted.
+  // Start each download at address zero, carry the partial word over the
+  // hole, and take four padding bytes from bank 5 to flush the last word.
+  always_ff @(posedge clk_sys) begin
+    if (z80_dl_wr && (z80_dl_addr < 17'h0c000 ||
+                     (z80_dl_addr >= 17'h10000 && z80_dl_addr < 17'h14004))) begin
+      dl_shift <= {z80_dl_data, dl_shift[31:8]};
+      if (z80_dl_addr == 0) begin
+        dl_word <= 0;
+        dl_lane <= 1;
+      end else if (dl_lane == 4) begin
+        z80_rom[dl_word] <= {z80_dl_data, dl_shift};
+        dl_word <= dl_word + 1'b1;
+        dl_lane <= 0;
+      end else dl_lane <= dl_lane + 1'b1;
+    end
+  end
+
+  // For 16-bit n, floor(n * ceil(2^18 / 5) / 2^18) == floor(n / 5).
+  // Only the low three bits of n - 5*word are needed for the byte lane.
+  wire [15:0] compact_addr = rom_off[16] ? {2'b11, rom_off[13:0]} : rom_off[15:0];
+  (* multstyle = "dsp" *) wire [31:0] scaled = compact_addr * 16'd52429;
+  wire [13:0] rom_word = scaled[31:18];
+  wire [2:0] rom_lane = compact_addr[2:0] - rom_word[2:0] - {rom_word[0], 2'b00};
+  logic [39:0] rom_data_q;
+  logic [2:0] rom_lane_q;
   logic [7:0]  z80_rom_q;
   logic        rom_pend;
   logic        rom_hit_q;
-  wire         rom_hit  = (rom_off < Z80_ROM_BYTES[16:0]);
-  wire [15:0]  rom_addr = rom_off[15:0];
-
-  always_ff @(posedge clk_sys) begin
-    if (z80_dl_wr && (z80_dl_addr < Z80_ROM_BYTES[16:0]))
-      z80_rom[z80_dl_addr[15:0]] <= z80_dl_data;
-  end
   always_ff @(posedge clk_ym) begin
-    z80_rom_q <= z80_rom[rom_addr];
-    rom_hit_q <= rom_hit;
+    rom_data_q <= z80_rom[rom_word];
+    rom_lane_q <= rom_lane;
+    rom_hit_q <= rom_off < 17'h0c000 || rom_off[16:14] == 3'd4;
   end
+  assign z80_rom_q = rom_data_q[rom_lane_q * 8 +: 8];
   always_ff @(posedge clk_ym) begin
     if (rst || !need_rom) rom_pend <= 1'b0;
     else                  rom_pend <= 1'b1;
@@ -286,11 +313,15 @@ module mcatadv_sound (
   logic [23:0] adpcmb_addr;
   logic        adpcmb_roe_n;
 
-  // ADPCM-A ROM port kept for later; mixer is muted (jt12_top) until fetches
-  // can meet jt10's same-cycle OE. Do not hammer CRAM1.
-  assign adpcm_rom_req   = 1'b0;
-  assign adpcm_rom_addr  = 23'h0;
-  assign adpcma_data     = 8'h00;
+  logic [5:0] adpcma_voice;
+  logic adpcma_active, adpcma_valid;
+  mcatadv_adpcm_cache u_samples (
+    .clk(clk_ym), .rst(rst),
+    .voice(adpcma_voice), .active(adpcma_active), .addr(adpcma_addr),
+    .data(adpcma_data), .valid(adpcma_valid),
+    .req(adpcm_rom_req), .rom_addr(adpcm_rom_addr),
+    .rom_data(adpcm_rom_data), .ack(adpcm_rom_ack)
+  );
 
   jt10 u_ym (
     .rst(rst),
@@ -305,6 +336,9 @@ module mcatadv_sound (
     .adpcma_addr(adpcma_addr),
     .adpcma_bank(adpcma_bank),
     .adpcma_roe_n(adpcma_roe_n),
+    .adpcma_voice(adpcma_voice),
+    .adpcma_active(adpcma_active),
+    .adpcma_valid(adpcma_valid),
     .adpcma_data(adpcma_data),
     .adpcmb_addr(adpcmb_addr),
     .adpcmb_roe_n(adpcmb_roe_n),

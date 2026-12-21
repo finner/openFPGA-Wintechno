@@ -1,8 +1,7 @@
 # Supported ROM sets — Magical Cat Adventure core
 
-Pocket-tested on **0.3.0-beta.18** (2026-08-14). All three listed sets boot, reach
-gameplay, and play **FM background music**. Sample SFX (jump, shoot, coin, meow) are
-still missing — ADPCM-A path is wired but not audible on hardware yet.
+**0.3.0** restores sound effects on Pocket. The sound-driver simulation also
+passes with all three packed images. Existing beta.27 ROMs are compatible.
 
 ## Quick reference
 
@@ -61,14 +60,14 @@ Clone of `mcatadv`. Unique files in `catt.zip`:
 
 Sprite pair 3 and bg1 use parent `mca-u86e/u87e` and `mca-u60/61/100`.
 
-## Pocket hardware notes (beta.18)
+## Pocket hardware notes
 
 | Area | Result |
 |---|---|
 | Boot / attract / level select | OK — all three sets |
 | In-level gameplay | OK — movement, enemies, scoring |
 | FM music | OK |
-| ADPCM-A SFX (jump, shoot, coin, …) | **Missing** on all three |
+| Sound effects | Restored in 0.3.0, including sampled and FM effects |
 | Graphics | Brief **instant glitch** at the very start of level 1 (all three); may recur later in the game — under investigation |
 
 ## Install paths on SD card

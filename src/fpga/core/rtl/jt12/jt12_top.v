@@ -42,6 +42,9 @@ module jt12_top (
     output  [19:0]  adpcma_addr,  // real hardware has 10 pins multiplexed through RMPX pin
     output  [ 3:0]  adpcma_bank,
     output          adpcma_roe_n, // ADPCM-A ROM output enable
+    output  [ 5:0]  adpcma_voice,
+    output          adpcma_active,
+    input           adpcma_valid,
     input   [ 7:0]  adpcma_data,  // Data from RAM
     output  [23:0]  adpcmb_addr,  // real hardware has 12 pins multiplexed through PMPX pin
     input   [ 7:0]  adpcmb_data,
@@ -90,6 +93,7 @@ wire            overflow_A;
 wire            fast_timers;
 
 wire            zero; // Single-clock pulse at the begginig of s1_enters
+wire    [13:0]  op_result_hd;
 // LFO
 wire    [2:0]   lfo_freq;
 wire            lfo_en;
@@ -194,6 +198,9 @@ if( use_adpcm==1 ) begin: gen_adpcm
         .addr       ( adpcma_addr   ),
         .bank       ( adpcma_bank   ),
         .roe_n      ( adpcma_roe_n  ),
+        .voice      ( adpcma_voice  ),
+        .active     ( adpcma_active ),
+        .valid      ( adpcma_valid  ),
         .datain     ( adpcma_data   ),
 
         .atl        ( atl_a         ),
@@ -222,11 +229,10 @@ if( use_adpcm==1 ) begin: gen_adpcm
     assign adpcmb_flag  = 1'b0;
 
     assign snd_sample   = zero;
-    // Mute ADPCM-A in the mix (drvA still runs so Z80 end-flags work).
-    // Partial ROM fetches were decoding as ticks/cracks under FM; beta.20 was
-    // FM-only and that was the last clean sound. Re-enable when CRAM1 can
-    // supply same-cycle datain for every OE.
-    jt10_acc u_acc(
+    // Wintechno mono board: keep JT10's operator timing, mix once.
+    assign fm_snd_right = fm_snd_left;
+    mcatadv_mixer u_acc(
+        .rst        ( rst           ),
         .clk        ( clk           ),
         .clk_en     ( clk_en        ),
         .op_result  ( op_result_hd  ),
@@ -234,17 +240,13 @@ if( use_adpcm==1 ) begin: gen_adpcm
         .zero       ( zero          ),
         .s1_enters  ( s2_enters     ),
         .s2_enters  ( s1_enters     ),
-        .s3_enters  ( s4_enters     ),
         .s4_enters  ( s3_enters     ),
         .cur_ch     ( cur_ch        ),
         .cur_op     ( cur_op        ),
         .alg        ( alg_I         ),
-        .adpcmA_l   ( 16'sd0        ),
-        .adpcmA_r   ( 16'sd0        ),
-        .adpcmB_l   ( adpcmB_l      ),
-        .adpcmB_r   ( adpcmB_r      ),
-        .left       ( fm_snd_left   ),
-        .right      ( fm_snd_right  )
+        .adpcm      ( adpcmA_l      ),
+        .psg        ( psg_snd       ),
+        .mono       ( fm_snd_left   )
     );
 end else begin : gen_adpcm_no
     assign adpcmA_l     = 'd0;
@@ -456,8 +458,9 @@ generate
             .IOB_in     ( IOB_in    ),
             .sample     (           )
         );
-        assign snd_left  = fm_snd_left  + { 1'b0, psg_snd[9:0],5'd0};
-        assign snd_right = fm_snd_right + { 1'b0, psg_snd[9:0],5'd0};
+        // YM2610 already includes the AC-coupled PSG in its wide mix.
+        assign snd_left  = use_adpcm ? fm_snd_left  : fm_snd_left  + { 1'b0, psg_snd[9:0],5'd0};
+        assign snd_right = use_adpcm ? fm_snd_right : fm_snd_right + { 1'b0, psg_snd[9:0],5'd0};
     end else begin : gen_nossg
         assign psg_snd  = 10'd0;
         assign snd_left = fm_snd_left;
@@ -476,7 +479,6 @@ endgenerate
 `endif
 
 wire    [ 8:0]  op_result;
-wire    [13:0]  op_result_hd;
 `ifndef NOFM
 /* verilator tracing_on */
 jt12_pg #(.num_ch(num_ch)) u_pg(
@@ -571,7 +573,7 @@ genvar i;
 wire signed [15:0] accum_r[7];
 wire signed [15:0] accum_l[7];
 
-// Sum only for YM2612 (use_pcm). YM2610 (use_adpcm) drives fm_snd_* from jt10_acc;
+// Sum only for YM2612 (use_pcm). YM2610 (use_adpcm) uses the board mixer;
 // YM2203 from jt03_acc. Unconditional assigns here cause multi-driver errors.
 generate
 if( use_pcm==1 ) begin : gen_pcm_sum

@@ -465,98 +465,27 @@ wire [15:0] spr_gfx_rd_data;
 wire        spr_gfx_rd_ack;
 wire        spr_fetch_busy;
 
-// ADPCM ROM on CRAM1 (clk_ym req; CDC + arbiter vs sprite fetch on clk_sys)
+// ADPCM ROM on CRAM1. Request/acknowledgement are transaction toggles.
 logic        adpcm_rom_req_ym;
-logic [22:0] adpcm_rom_addr_ym;
+logic [19:0] adpcm_rom_addr_ym;
 logic [15:0] adpcm_rom_data_ym;
 logic        adpcm_rom_ack_ym;
-
-logic        adpcm_req_meta, adpcm_req_sys;
-logic [22:0] adpcm_addr_sys;
-logic        cram1_busy;
-logic        cram1_owner_adpcm;
-logic [15:0] adpcm_data_hold;
-logic [3:0]  adpcm_ack_stretch;
-logic        spr_pend;
-logic [22:0] spr_pend_addr;
-logic        cram1_issue_pulse;
-logic [22:0] cram1_issue_addr;
 
 wire        cram1_rd_req;
 wire [22:0] cram1_rd_addr;
 wire [15:0] cram1_rd_data;
 wire        cram1_rd_ack;
 
-always @(posedge clk_sys) begin
-  if (reset_core) begin
-    adpcm_req_meta    <= 1'b0;
-    adpcm_req_sys     <= 1'b0;
-    adpcm_addr_sys    <= 23'h0;
-    cram1_busy        <= 1'b0;
-    cram1_owner_adpcm <= 1'b0;
-    adpcm_data_hold   <= 16'h0;
-    adpcm_ack_stretch <= 4'h0;
-    spr_pend          <= 1'b0;
-    spr_pend_addr     <= 23'h0;
-    cram1_issue_pulse <= 1'b0;
-    cram1_issue_addr  <= 23'h0;
-  end else begin
-    adpcm_req_meta  <= adpcm_rom_req_ym;
-    adpcm_req_sys   <= adpcm_req_meta;
-    adpcm_addr_sys  <= adpcm_rom_addr_ym;
-
-    cram1_issue_pulse <= 1'b0;
-
-    if (spr_gfx_rd_req) begin
-      spr_pend      <= 1'b1;
-      spr_pend_addr <= spr_gfx_rd_addr;
-    end
-
-    if (cram1_rd_ack) begin
-      cram1_busy <= 1'b0;
-      if (cram1_owner_adpcm) begin
-        adpcm_data_hold   <= cram1_rd_data;
-        adpcm_ack_stretch <= 4'hF;
-        cram1_owner_adpcm <= 1'b0;
-      end
-    end else if (adpcm_ack_stretch != 4'h0)
-      adpcm_ack_stretch <= adpcm_ack_stretch - 4'h1;
-
-    // Sprites own CRAM1 for the whole line fetch. ADPCM only when the sprite
-    // FSM is idle — otherwise title-logo lines miss the scanline (ADVENTURE tear).
-    if (!cram1_busy) begin
-      if (spr_pend || spr_gfx_rd_req) begin
-        cram1_issue_pulse <= 1'b1;
-        cram1_issue_addr  <= spr_gfx_rd_req ? spr_gfx_rd_addr : spr_pend_addr;
-        spr_pend          <= 1'b0;
-        cram1_owner_adpcm <= 1'b0;
-        cram1_busy        <= 1'b1;
-      end else if (adpcm_req_sys && !spr_fetch_busy) begin
-        cram1_issue_pulse <= 1'b1;
-        cram1_issue_addr  <= adpcm_addr_sys;
-        cram1_owner_adpcm <= 1'b1;
-        cram1_busy        <= 1'b1;
-      end
-    end
-  end
-end
-
-assign cram1_rd_req  = cram1_issue_pulse;
-assign cram1_rd_addr = cram1_issue_addr;
-assign spr_gfx_rd_ack  = cram1_rd_ack & ~cram1_owner_adpcm;
+mcatadv_cram_arb u_cram1_arb (
+  .clk_sys(clk_sys), .clk_ym(clk_pix), .rst(reset_core),
+  .spr_busy(spr_fetch_busy), .spr_req(spr_gfx_rd_req),
+  .spr_addr(spr_gfx_rd_addr), .spr_ack(spr_gfx_rd_ack),
+  .aud_req(adpcm_rom_req_ym), .aud_addr(ADPCM_CRAM1_BASE + {3'b0, adpcm_rom_addr_ym}),
+  .aud_data(adpcm_rom_data_ym), .aud_ack(adpcm_rom_ack_ym),
+  .rd_req(cram1_rd_req), .rd_addr(cram1_rd_addr),
+  .rd_data(cram1_rd_data), .rd_ack(cram1_rd_ack)
+);
 assign spr_gfx_rd_data = cram1_rd_data;
-
-wire adpcm_ack_sys = (adpcm_ack_stretch != 4'h0);
-
-always @(posedge clk_pix) begin
-  if (reset_core) begin
-    adpcm_rom_ack_ym  <= 1'b0;
-    adpcm_rom_data_ym <= 16'h0;
-  end else begin
-    adpcm_rom_ack_ym  <= adpcm_ack_sys;
-    adpcm_rom_data_ym <= adpcm_data_hold;
-  end
-end
 
 assign cram0_rd_req  = gfx_rd_req;
 assign cram0_rd_addr = gfx_rd_addr;
@@ -953,7 +882,6 @@ pin_ddio_clk dram_clk_ddio (
 ///////////////////////////////////////////////
 
 wire signed [15:0] audio_l_ym, audio_r_ym;
-logic signed [15:0] audio_l_sys, audio_r_sys;
 
 mcatadv_sound u_sound (
   .clk_sys(clk_sys),
@@ -975,31 +903,15 @@ mcatadv_sound u_sound (
   .audio_r(audio_r_ym)
 );
 
-// YM only → I2S (CDC from clk_pix). Diagnostic latch chirp removed (beta.17):
-// it made coin/jump/shoot all sound identical and masked real FM.
-logic signed [15:0] ym_l_meta, ym_r_meta;
-always @(posedge clk_sys) begin
-  if (reset_core) begin
-    ym_l_meta   <= 16'sh0;
-    ym_r_meta   <= 16'sh0;
-    audio_l_sys <= 16'sh0;
-    audio_r_sys <= 16'sh0;
-  end else begin
-    ym_l_meta   <= audio_l_ym;
-    ym_r_meta   <= audio_r_ym;
-    audio_l_sys <= ym_l_meta;
-    audio_r_sys <= ym_r_meta;
-  end
-end
-
+// Write complete YM samples directly to the I2S bridge's dual-clock FIFO.
 sound_i2s #(
   .CHANNEL_WIDTH(16),
   .SIGNED_INPUT(1)
 ) sound_i2s (
   .clk_74a(clk_74a),
-  .clk_audio(clk_sys),
-  .audio_l(audio_l_sys),
-  .audio_r(audio_r_sys),
+  .clk_audio(clk_pix),
+  .audio_l(audio_l_ym),
+  .audio_r(audio_r_ym),
   .audio_mclk(audio_mclk),
   .audio_lrck(audio_lrck),
   .audio_dac(audio_dac)

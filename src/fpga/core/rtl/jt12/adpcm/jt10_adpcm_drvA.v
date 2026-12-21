@@ -29,6 +29,9 @@ module jt10_adpcm_drvA(
     output  [19:0]  addr,  // real hardware has 10 pins multiplexed through RMPX pin
     output  [3:0]   bank,
     output          roe_n, // ADPCM-A ROM output enable
+    output  [5:0]   voice,
+    output          active,
+    input           valid,
 
     // Control Registers
     input   [5:0]   atl,        // ADPCM Total Level
@@ -59,14 +62,18 @@ module jt10_adpcm_drvA(
 reg  [5:0] cur_ch;
 reg  [5:0] en_ch;
 reg  [3:0] data;
+reg data_valid;
+assign voice = cur_ch;
 wire nibble_sel;
 wire signed [15:0] pcm_att;
 
 always @(posedge clk or negedge rst_n)
     if( !rst_n ) begin
         data <= 4'd0;
+        data_valid <= 1'b0;
     end else if(cen) begin
         data <= !nibble_sel ? datain[7:4] : datain[3:0];
+        data_valid <= valid;
     end
 
 reg [ 5:0] aon_sr, aoff_sr;
@@ -127,6 +134,8 @@ jt10_adpcm_cnt u_cnt(
     .bank        ( bank            ),
     .sel         ( nibble_sel      ),
     .roe_n       ( roe_n           ),
+    .active      ( active          ),
+    .data_valid  ( data_valid      ),
     .decon       ( decon           ),
     // Flags
     .flags       ( flags           ),
@@ -177,12 +186,11 @@ jt10_adpcm_gain u_gain(
     .pcm_att( pcm_att        )
 );
 
-wire signed [15:0] pre_pcm55_l, pre_pcm55_r;
-
-assign pcm55_l = pre_pcm55_l;
-assign pcm55_r = pre_pcm55_r;
-
-jt10_adpcm_acc u_acc_left(
+// Board mixes L/R equally. Fold before interpolation so we only need
+// one accumulator. A voice routed to one output has half the gain.
+wire signed [15:0] mono_in = (&lr) ? pcm_att : (pcm_att >>> 1);
+assign pcm55_r = pcm55_l;
+jt10_adpcm_acc u_acc_mono(
     .rst_n  ( rst_n     ),
     .clk    ( clk       ),
     .cen    ( cen6      ),
@@ -191,25 +199,9 @@ jt10_adpcm_acc u_acc_left(
     .en_ch  ( en_ch     ),
     .match  ( match     ),
     // left/right enable
-    .en_sum ( lr[1] && (ch_enable & cur_ch) ),
-
-    .pcm_in ( pcm_att   ),    // 18.5 kHz
-    .pcm_out( pre_pcm55_l   )     // 55.5 kHz
-);
-
-jt10_adpcm_acc u_acc_right(
-    .rst_n  ( rst_n     ),
-    .clk    ( clk       ),
-    .cen    ( cen6      ),
-    // Pipeline
-    .cur_ch ( cur_ch    ),
-    .en_ch  ( en_ch     ),
-    .match  ( match     ),
-    // left/right enable
-    .en_sum ( lr[0] && (ch_enable & cur_ch) ),
-
-    .pcm_in ( pcm_att   ),    // 18.5 kHz
-    .pcm_out( pre_pcm55_r   )     // 55.5 kHz
+    .en_sum ( (|lr) && |(ch_enable & cur_ch) ),
+    .pcm_in ( mono_in   ),
+    .pcm_out( pcm55_l   )
 );
 
 

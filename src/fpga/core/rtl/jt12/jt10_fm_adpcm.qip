@@ -1,4 +1,13 @@
-# YM2610 FM + ADPCM-A/B engines (no SSG/jt49) for Cyclone V fit.
+# YM2610 FM, ADPCM-A and SSG for the Wintechno mono board.
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../mcatadv/mcatadv_mixer.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../mcatadv/mcatadv_adpcm_cache.sv ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../mcatadv/mcatadv_cram_arb.sv ]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) ../jt49/hdl/jt49.v ]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) ../jt49/hdl/jt49_cen.v ]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) ../jt49/hdl/jt49_div.v ]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) ../jt49/hdl/jt49_noise.v ]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) ../jt49/hdl/jt49_eg.v ]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) ../jt49/hdl/jt49_exp.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) jt10.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) jt12_rst.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) jt12_mmr.v ]
@@ -39,8 +48,7 @@ set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) mixer/j
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) mixer/jt12_comb.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) mixer/jt12_fm_uprate.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) jt12_dout.v ]
-set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) jt10_acc.v ]
-# ADPCM-A/B
+# ADPCM-A
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) adpcm/jt10_adpcm.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) adpcm/jt10_adpcm_acc.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) adpcm/jt10_adpcma_lut.v ]

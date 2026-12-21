@@ -1,8 +1,10 @@
 # openFPGA Magical Cat Adventure
 
-Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure* / *Catt* (1993) and *Nostradamus* (Face, 1993). Reference: [MAME `mcatadv.cpp`](https://github.com/mamedev/mame/blob/master/src/mame/misc/mcatadv.cpp).
+Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure* / *Catt* (1993). Reference: [MAME `mcatadv.cpp`](https://github.com/mamedev/mame/blob/master/src/mame/misc/mcatadv.cpp).
 
-**Core version:** `0.3.0-beta.27` (2026-08-16)
+**Stable release:** [0.3.0](https://github.com/finner/openFPGA-Wintechno/releases/tag/v0.3.0) (2026-12-21) · [Changelog](CHANGELOG.md)
+
+Sound effects are restored. Upgrading from beta.27 does not require rebuilding your ROMs.
 
 ## Supported games
 
@@ -28,27 +30,38 @@ python3 scripts/build_mcatadv_roms.py
 | 68000 (fx68k) + program ROM in SDRAM | Working — boots, runs levels (all 3 sets) |
 | Tilemaps (038-style) + sprites + palette | Working — title, select, Forest card, gameplay |
 | Sprite line throughput (word cache / skips) | Working — full ADVENTURE ribbon, papyrus, menu text |
-| Z80 + YM2610 FM (jt10) | Working — background music on Pocket |
-| YM2610 ADPCM-A samples | **Not working on hardware** — jump/shoot/coin/meow SFX silent |
+| Z80 + YM2610 FM (jt10) | Working — music and synthesized effects |
+| YM2610 ADPCM-A samples | Working — sampled effects including jump and coin |
+| SSG (JT49) | Enabled in the mono mix |
 | Pocket I2S | Working |
 
-### Known issues (0.3.0-beta.27, Pocket-tested)
+### Known issues
 
-- **No sample SFX** — FM music only; ADPCM-A is muted in the mix (partial ROM fetches caused ticks/cracks). Jump/shoot/coin/meow stay silent
 - **Level 1 opening glitch** — brief instant graphical corruption at the very start of level 1 on World, Japan, and Catt; may appear elsewhere later
 - Occasional tile/sprite glitches under heavy mid-level load (linebuf deadline / sprite budget)
 - Tile vs sprite priority is simplified vs MAME
-- SSG (jt49) omitted for Cyclone V fit (~100% ALMs)
+
+### Audio and regression tests
+
+The core mixes FM, ADPCM-A samples and JT49 SSG to mono on both Pocket
+outputs, matching the arcade board. Run `bash sim/test_audio.sh` with
+Verilator 5 to check six simultaneous sample voices, sprite priority, FM,
+SSG and mixer saturation without game ROMs.
+
+`bash sim/test_sound_driver.sh` also needs GHDL 6.1 and a local packed
+`game.rom` in `dist/Assets/mcatadv/finn2k1.MCatAdv/` (or pass
+`+rom=/path/to/image.rom`). It boots the T80 and checks that real sound
+commands read bank 4 and produce both sampled and FM effects.
 
 ## Hardware
 
 - **CPU:** 68000 @ ~16 MHz (Wolf PLL shell)
-- **Sound:** Z80 @ 4 MHz + YM2610 (FM + ADPCM-A via jt10; ADPCM-B unused)
+- **Sound:** Z80 @ 4 MHz + YM2610 @ 8 MHz (FM + ADPCM-A + SSG; ADPCM-B unused)
 - **Video:** Two NEC 038 tilemaps (512×512, 16×16 tiles, lineram rowscroll/rowselect) + Face FX1037 sprites, 320×224 visible
 - **ROM layout:** [docs/MEMORY_MAP.md](docs/MEMORY_MAP.md) · packer: `scripts/build_mcatadv_roms.py`
-  - Z80 program ROM → on-chip BRAM (48 KiB used)
+  - Z80 program ROM → on-chip BRAM (64 KiB, banks 0, 1, 2 and 4)
   - BG tiles → CRAM0 local 0 (BG1 @ `0x100000`)
-  - Sprites → CRAM1 local 0; ADPCM-A ROM → CRAM1 local `0x500000` (muted in mix)
+  - Sprites → CRAM1 local 0; ADPCM-A ROM → CRAM1 local `0x500000`
 
 ## Build
 
@@ -62,7 +75,7 @@ Output: `dist/Cores/finn2k1.MCatAdv/bitstream.rbf_r`
 
 ## Install
 
-**Release zip** (recommended): download [`finn2k1.MCatAdv_0.3.0-beta.27_20260816.zip`](https://github.com/finner/openFPGA-Wintechno/releases/tag/v0.3.0-beta.27) and unzip onto the **root** of the Pocket SD card (merge `Cores/`, `Platforms/`, `Assets/`). Then add packed ROMs under `Assets/mcatadv/finn2k1.MCatAdv/` (see below).
+**Release zip** (recommended): download [`finn2k1.MCatAdv_0.3.0_20261221.zip`](https://github.com/finner/openFPGA-Wintechno/releases/download/v0.3.0/finn2k1.MCatAdv_0.3.0_20261221.zip) and unzip onto the **root** of the Pocket SD card (merge `Cores/`, `Platforms/`, `Assets/`). Keep your existing packed ROMs under `Assets/mcatadv/finn2k1.MCatAdv/` or add them as described below.
 
 Or copy from a local build:
 
@@ -90,6 +103,7 @@ scripts/build.sh              Quartus via Docker
 scripts/build_mcatadv_roms.py Pack ROMs from MAME zips
 src/fpga/core/                Core top + mcatadv RTL
 src/fpga/core/rtl/jt12/       JT12 YM2610 (FM + ADPCM-A QIP)
+src/fpga/core/rtl/jt49/hdl/   JT49 SSG
 src/fpga/core/rtl/cpu/t80/    T80 Z80
 ```
 
@@ -97,4 +111,4 @@ Sibling project (Wolf Unit shell only): [openFPGA-PocketWofl](https://github.com
 
 ## License
 
-GNU GPL-3.0 — see [LICENSE](LICENSE). JT12 / T80 retain their upstream licenses under `src/fpga/core/rtl/`.
+GNU GPL-3.0 — see [LICENSE](LICENSE). JT12 / JT49 / T80 retain their upstream licenses under `src/fpga/core/rtl/`.
