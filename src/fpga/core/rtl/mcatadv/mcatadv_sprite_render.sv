@@ -32,9 +32,7 @@
 //   (odd offset) -- opposite of tilemap gfx's packed-MSB-first convention, confirmed
 //   from the real draw_sprites() nibble-select code.
 //
-//   Priority-vs-tilemap compositing simplification (v1): sprites always draw on top
-//   of the tile0/tile1 composite. Real MAME compares against each tilemap's own
-//   drawn priority value per pixel; deferred. Sprite-vs-sprite masking matches MAME
+//   Carry word 0 bits 15:14 to the tile compositor. Sprite masking matches MAME
 //   priline&0x10: first opaque sprite pixel at a column blocks later (lower-address)
 //   sprites there -- required so title text stays above the papyrus map sprite.
 //
@@ -130,11 +128,12 @@ module mcatadv_sprite_render #(
   output logic [11:0]  pal_rd_addr,
   input  logic [15:0]  pal_rd_data,
 
-  // Pixel-clock-domain scanout, composited on top of tile0/tile1 in mcatadv_top.sv.
+  // Pixel-clock-domain scanout, composited with tile0/tile1 in mcatadv_top.sv.
   input  logic         clk_pix,
   input  logic [9:0]   disp_col,
   input  logic [9:0]   disp_row,
   output logic [23:0]  disp_rgb,
+  output logic [1:0]   disp_pri,
   output logic         disp_opaque,
 
   // Debug only: two real bugs already found and fixed here (gfx_rd_addr/gfx_rd_req
@@ -325,14 +324,14 @@ module mcatadv_sprite_render #(
   // disp_row[0]/fetch_line_next[0] parity scheme still had both domains touching
   // the same bank on the same scanline -> columns read before the fetch reached
   // them showed stale pixels ("CRT softness" on sprites).
-  // Store opaque + native GRB555. One write port and one registered
+  // Store priority + opaque + native GRB555. One write port and one registered
   // pixel read per bank fit each scanline in a single M10K.
-  (* ramstyle = "M10K, no_rw_check" *) logic [15:0] linebuf0 [0:319];
-  (* ramstyle = "M10K, no_rw_check" *) logic [15:0] linebuf1 [0:319];
+  (* ramstyle = "M10K, no_rw_check" *) logic [17:0] linebuf0 [0:319];
+  (* ramstyle = "M10K, no_rw_check" *) logic [17:0] linebuf1 [0:319];
   logic        wr_bank, ready_bank;
   logic        lb_we;
   logic [8:0]  lb_waddr;
-  logic [15:0] lb_wdata;
+  logic [17:0] lb_wdata;
   logic [9:0]  fetch_row_latched;
   // MAME priline&0x10: first opaque sprite at a column blocks later sprites.
   logic        spr_mask [0:319];
@@ -355,18 +354,21 @@ module mcatadv_sprite_render #(
       ready_row_line  <= ready_row_pix;
     end
   end
-  logic [15:0] pixel0, pixel1;
+  logic [17:0] pixel0, pixel1;
   logic pixel_bank, pixel_valid;
-  wire spr_row_ok = (ready_row_line == disp_row);
+  // Column zero uses the same bank and row being latched for the rest
+  // of the line, not the previous line's nonblocking-assignment values.
+  wire [9:0] scan_row = disp_col == 0 ? ready_row_pix : ready_row_line;
   always_ff @(posedge clk_pix) begin
     if (disp_col < H_ACT[9:0]) begin
       pixel0 <= linebuf0[disp_col[8:0]];
       pixel1 <= linebuf1[disp_col[8:0]];
     end
-    pixel_bank <= ready_bank_line;
-    pixel_valid <= disp_col < H_ACT[9:0] && spr_row_ok;
+    pixel_bank <= disp_col == 0 ? ready_bank_pix : ready_bank_line;
+    pixel_valid <= disp_col < H_ACT[9:0] && scan_row == disp_row;
   end
-  wire [15:0] disp_entry = !pixel_valid ? 16'h0 : pixel_bank ? pixel1 : pixel0;
+  wire [17:0] disp_entry = !pixel_valid ? 18'h0 : pixel_bank ? pixel1 : pixel0;
+  assign disp_pri = disp_entry[17:16];
   assign disp_opaque = disp_entry[15];
 
   // xGRB_555 -> 8-bit/channel RGB, same expansion as mcatadv_tile_render.
@@ -523,6 +525,7 @@ module mcatadv_sprite_render #(
 
   // Decoded per-entry fields
   logic [5:0]  s_pen;
+  logic [1:0]  s_pri;
   logic        s_flipx, s_flipy;
   logic [15:0] s_tileno;
   logic signed [10:0] s_x, s_y;
@@ -622,7 +625,7 @@ module mcatadv_sprite_render #(
           spr_mask[mask_clear_idx] <= 1'b0;
           lb_we    <= 1'b1;
           lb_waddr <= mask_clear_idx;
-          lb_wdata <= 16'h0;
+          lb_wdata <= 18'h0;
           if (mask_clear_idx == 9'd319) begin
             entry_idx <= 12'd0;
             sstate    <= S_ENTRY_FETCH;
@@ -644,6 +647,7 @@ module mcatadv_sprite_render #(
           end else sstate <= S_DECODE;
         end
         S_DECODE: begin
+          s_pri    <= w0[15:14];
           s_pen    <= w0[13:8];
           s_flipx  <= w0[7];
           s_flipy  <= w0[6];
@@ -719,7 +723,7 @@ module mcatadv_sprite_render #(
           // Pen already known non-zero from S_PAL_ADDR gate.
           if (drawx_valid && !spr_mask[drawxpos[8:0]]) begin
             lb_waddr <= drawxpos[8:0];
-            lb_wdata <= {1'b1, pal_rd_data[14:0]};
+            lb_wdata <= {s_pri, 1'b1, pal_rd_data[14:0]};
             lb_we    <= 1'b1;
             spr_mask[drawxpos[8:0]] <= 1'b1;
             dbg_heartbeat <= dbg_heartbeat + 16'd1;

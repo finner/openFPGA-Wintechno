@@ -79,15 +79,8 @@ module mcatadv_tile_render #(
   // CDC from the clk_pix hc==0 event. Advances this module's own shadow line counter
   // by exactly one per pulse, avoiding any need to CDC the multi-bit vc value itself.
   input  logic         line_start_pulse,
-  // Once-per-frame resync anchor. Despite the port name (kept for interface stability
-  // -- mcatadv_top.sv wires its own frame_start_pulse here, not its vblank_pulse),
-  // this must fire at the TRUE start of active video (vc==0), not at vblank's own
-  // start (vc==V_ACT): line_start_pulse below fires every real scanline including the
-  // whole blanking region, so resetting on the earlier vblank-start edge left this
-  // counter already offset by the blanking line count (V_TOTAL-V_ACT) by the time
-  // active video actually resumed -- confirmed on real hardware as a band of tile
-  // content appearing near the TOP of the screen instead of its real row position.
-  input  logic         vblank_pulse,
+  input  logic         frame_start_pulse, // first active line
+  input  logic         prefetch_pulse,    // late vblank, two lines before frame start
 
   // Raw scroll registers straight from mcatadv_mem.sv (vregs word0/word1).
   // Low 9 bits = scroll; bit 14 of word0 = rowscroll_en, bit 14 of word1 =
@@ -212,19 +205,22 @@ module mcatadv_tile_render #(
   localparam int GFX_COLS   = H_ACT / 8;      // 40 visible 8-pixel columns
   localparam int FETCH_COLS = GFX_COLS + 1;   // +1 so fine X can spill past column 39
 
-  // ---- shadow line counter ----
-  // Holds the NEXT row to fetch on a non-frame_start line_start. frame_start
-  // (vblank_pulse port) forces fetch_row=0 for F_IDLE and loads 1 here so the
-  // following line_start fetches row 1 (F_IDLE cannot see a same-edge +1).
-  logic [9:0] fetch_line;
+  // Render ahead of scanout. Row zero starts one clock after the frame
+  // registers are sampled. Hold it through the remaining blank lines.
+  // BG1 starts row 2 during row 0 and displays each result for two lines.
+  logic [9:0] next_line;
+  logic prefetch_d;
   always_ff @(posedge clk_sys) begin
-    if (rst) fetch_line <= 10'd0;
-    else if (vblank_pulse) fetch_line <= 10'd1;
-    else if (line_start_pulse && (fetch_line < V_ACT[9:0])) fetch_line <= fetch_line + 10'd1;
+    prefetch_d <= !rst && prefetch_pulse;
+    if (rst || prefetch_pulse) next_line <= V_ACT[9:0];
+    else if (frame_start_pulse) next_line <= 10'd1;
+    else if (line_start_pulse && next_line < V_ACT[9:0]) next_line <= next_line + 10'd1;
   end
-  // Row F_IDLE fetches this edge: 0 on frame_start, otherwise fetch_line (already
-  // advanced past the previous fetch).
-  wire [9:0] fetch_row = vblank_pulse ? 10'd0 : fetch_line;
+  wire [9:0] scan_line = frame_start_pulse ? 10'd0 : next_line;
+  wire [9:0] fetch_row = prefetch_d ? 10'd0 : scan_line + (HALF_RATE_FETCH ? 10'd2 : 10'd1);
+  wire start_fetch = ENABLE_FETCH && (prefetch_d ||
+                     (line_start_pulse && fetch_row < V_ACT[9:0] &&
+                      (!HALF_RATE_FETCH || !scan_line[0])));
 
   // ---- scroll: calibration-adjusted per real MAME's draw_tilemap_part() (scrollx()/
   // scrolly() minus a fixed constant -0x194/-0x1df, same for both tile layers).
@@ -233,8 +229,7 @@ module mcatadv_tile_render #(
   // modulo needed. eff_row is pixel-precise; X uses coarse column (scrollx[8:3]) plus
   // fine_x (scrollx[2:0]) applied as a line-buffer write shift in F_PAL_WRITE.
   //
-  // scroll_x_raw/scroll_y_raw are latched once per frame (at vblank_pulse, the same
-  // resync edge fetch_line uses) rather than read live throughout the frame: real
+  // Scroll and palette bank are latched together before row zero: the
   // hardware/the CPU can update these registers at any point during active scanout,
   // not just during blanking, and MAME's own software renderer implicitly gets one
   // consistent value for the whole frame (it renders each frame in one atomic step).
@@ -243,13 +238,16 @@ module mcatadv_tile_render #(
   // value mid-frame, others still on the old one -- which is exactly the "image goes
   // up and down instead of scrolling smoothly" tearing confirmed on real hardware.
   logic [15:0] scroll_x_latched, scroll_y_latched;
+  logic [3:0] pal_bank_latched;
   always_ff @(posedge clk_sys) begin
     if (rst) begin
       scroll_x_latched <= 16'h0;
       scroll_y_latched <= 16'h0;
-    end else if (vblank_pulse) begin
+      pal_bank_latched <= 0;
+    end else if (prefetch_pulse) begin
       scroll_x_latched <= scroll_x_raw;
       scroll_y_latched <= scroll_y_raw;
+      pal_bank_latched <= pal_bank;
     end
   end
 
@@ -268,7 +266,7 @@ module mcatadv_tile_render #(
       dbg_blackout_frame_count <= 16'd0;
       dbg_blackout_scrollx     <= 16'd0;
       dbg_blackout_scrolly     <= 16'd0;
-    end else if (vblank_pulse) begin
+    end else if (prefetch_pulse) begin
       if (frame_opaque_count == 16'd0) begin
         dbg_blackout_frame_count <= dbg_blackout_frame_count + 16'd1;
         dbg_blackout_scrollx     <= scroll_x_latched; // the JUST-FINISHED frame's values
@@ -339,13 +337,14 @@ module mcatadv_tile_render #(
   logic        lb_we;
   logic [16:0] lb_waddr;
   logic [9:0]  lb_wdata;  // FB: [7:0] packed px; linebuf: {pri[1:0], packed px[7:0]}
-  logic        wr_bank, ready_bank; // dbg only
-  wire commit_this_line = ENABLE_FETCH && (!HALF_RATE_FETCH || !fetch_row[0]);
+  logic        wr_bank, ready_bank, ready_valid;
+  wire         bank_available;
 
   logic [9:0] disp_entry_lb;
   logic [7:0] disp_entry_fb;
   generate
     if (!ENABLE_FETCH) begin : g_no_out
+      assign bank_available = 1'b1;
       always_ff @(posedge clk_pix) begin
         disp_entry_lb <= 10'h0;
         disp_entry_fb <= 8'h0;
@@ -361,23 +360,42 @@ module mcatadv_tile_render #(
           else         linebuf0[lb_waddr[8:0]] <= lb_wdata;
         end
       end
-      // Display reads the COMPLETED bank (ready_bank).
-      // ready_bank is in clk_sys domain; synch it to clk_pix.
+      // Change banks only in horizontal blank, before column zero. The
+      // half-rate layer holds its bank across both rows, even if the next
+      // fetch finishes early. Never publish a bank while clearing it.
       logic ready_bank_pix, rb_meta, ready_bank_line;
+      logic valid_meta, valid_pix, valid_line;
       always_ff @(posedge clk_pix) begin
         rb_meta      <= ready_bank;
         ready_bank_pix <= rb_meta;
-        if (disp_col == 10'd0)
+        valid_meta <= ready_valid;
+        valid_pix <= valid_meta;
+        if (rst) begin
+          ready_bank_line <= 0;
+          valid_line <= 0;
+        end else if (disp_col >= H_ACT[9:0] &&
+                     (!HALF_RATE_FETCH || disp_row[0] || disp_row >= V_ACT[9:0])) begin
           ready_bank_line <= ready_bank_pix;
+          valid_line <= valid_pix;
+        end
       end
+      // If completion just missed the swap, the old bank is still on
+      // screen. Do not reuse it until scanout accepts the new bank.
+      logic display_meta, display_sys;
+      always_ff @(posedge clk_sys) begin
+        display_meta <= ready_bank_line;
+        display_sys <= display_meta;
+      end
+      assign bank_available = display_sys != wr_bank;
       always_ff @(posedge clk_pix) begin
-        if (disp_col < H_ACT[9:0])
+        if (valid_line && disp_col < H_ACT[9:0])
           disp_entry_lb <= ready_bank_line ? linebuf1[disp_col] : linebuf0[disp_col];
         else
           disp_entry_lb <= 10'h0;
       end
       always_ff @(posedge clk_pix) disp_entry_fb <= 8'h0;
     end else begin : g_fb
+      assign bank_available = 1'b1;
       localparam int FB_DEPTH = H_ACT * V_ACT;
       (* ramstyle = "no_rw_check" *) logic [7:0] fb [0:FB_DEPTH-1];
       always_ff @(posedge clk_sys) begin
@@ -493,8 +511,9 @@ module mcatadv_tile_render #(
       fetch_row_latched <= 10'd0;
       scrollx_eff       <= 9'd0;
       scrolly_eff       <= 9'd0;
-      wr_bank           <= 1'b0;
+      wr_bank           <= 1'b1;
       ready_bank        <= 1'b0;
+      ready_valid       <= 1'b0;
       dbg_heartbeat     <= 16'd0;
       dbg_opaque_count  <= 16'd0;
       dbg_gfx_ack_count <= 16'd0;
@@ -508,14 +527,12 @@ module mcatadv_tile_render #(
       watch_addr_valid_a <= 1'b0; watch_addr_valid_b <= 1'b0;
       watch_word_valid_a <= 1'b0; watch_word_valid_b <= 1'b0;
     end else begin
-      // Frame start: display the bank we are about to clear/fetch (not last frame's
-      // ready_bank), so scene/scroll changes do not flash one stale scanline at Y=0.
-      if (vblank_pulse && USE_LINE_BUFFER)
-        ready_bank <= wr_bank;
+      if (prefetch_pulse) ready_valid <= 1'b0;
+      if (start_fetch && (fstate != F_IDLE || !bank_available))
+        dbg_deadline_miss_count <= dbg_deadline_miss_count + 16'd1;
 
-      // Every active scanline MUST start a fresh fetch.
-      if (line_start_pulse && (fetch_row < V_ACT[9:0]) && commit_this_line
-          && (fstate == F_IDLE)) begin
+      // A missed kick must not swallow a one-cycle CRAM acknowledgement.
+      if (start_fetch && fstate == F_IDLE && bank_available) begin
         gfx_col           <= 6'd0;
         clear_idx         <= 9'd0;
         fetch_row_latched <= fetch_row;
@@ -532,9 +549,6 @@ module mcatadv_tile_render #(
           row_in_8    <= (fetch_row[8:0] + scrolly_base);
           fstate      <= F_VRAM_ADDR_HI;
         end
-      end else if (line_start_pulse && (fetch_row < V_ACT[9:0]) && commit_this_line
-                   && (fstate != F_IDLE)) begin
-        dbg_deadline_miss_count <= dbg_deadline_miss_count + 16'd1;
       end else unique case (fstate)
         F_IDLE: ;
 
@@ -731,7 +745,7 @@ module mcatadv_tile_render #(
           // (color += bank*0x40) followed by the standard color*granularity+pen lookup
           // -- expressed directly in the 12-bit palette address domain as
           // tile_color*16 + pal_bank*1024 + pixel.
-          pal_rd_addr <= {tile_color, 4'h0} + {pal_bank, 10'h0} + {8'h0, cur_nibble};
+          pal_rd_addr <= {pal_bank_latched[1:0], tile_color, cur_nibble};
           fstate      <= F_PAL_RD;
         end
         F_PAL_RD: fstate <= F_PAL_WRITE; // one cycle for pal_rd_data to settle
@@ -767,6 +781,7 @@ module mcatadv_tile_render #(
           if (gfx_col == FETCH_COLS[5:0] - 6'd1) begin
             // Double-buffer commit: display now reads the just-completed bank.
             ready_bank <= wr_bank;
+            ready_valid <= 1'b1;
             wr_bank    <= ~wr_bank;
             fstate     <= F_IDLE;
           end else begin

@@ -89,6 +89,7 @@ module mcatadv_top (
   // vblank_pulse (start of BLANKING) left it already offset by the blanking region's
   // line count by the time active video actually resumed.
   input  logic          frame_start_pulse,
+  input  logic          tile_prefetch_pulse,
 
   // Tilemap CRAM0 read port (BG0+BG1). Sprites use a dedicated CRAM1 port below --
   // hardware-confirmed that sharing one PSRAM chip with sprites corrupted tile0.
@@ -431,12 +432,12 @@ module mcatadv_top (
   wire [23:0] tile0_rgb, tile1_rgb;
   wire [1:0]  tile0_pri, tile1_pri;
   wire        tile0_opaque, tile1_opaque;
-  // Linebuf + Z80 BRAM: FB does not fit with 48KiB ROM. Clear wr bank every line
-  // start so CRAM deadline aborts cannot leave stale columns (beta.15 right-side mess).
+  // Both layers prepare row zero during late blanking, before active scanout.
   mcatadv_tile_render #(.H_ACT(320), .V_ACT(224), .GFX_LOCAL_BASE(23'h000000),
                         .USE_LINE_BUFFER(1'b1), .FORCE_GLOBAL_SCROLL(1'b1)) u_tile0 (
     .clk_sys(clk), .rst(sys_rst),
-    .line_start_pulse(line_start_pulse), .vblank_pulse(frame_start_pulse),
+    .line_start_pulse(line_start_pulse), .frame_start_pulse(frame_start_pulse),
+    .prefetch_pulse(tile_prefetch_pulse),
     .vram_rd_addr(vram0_rd_addr_w), .vram_rd_data(vram0_rd_data_w),
     .pal_bank(vregs0_bank_w),
     .scroll_x_raw(vregs0_scrollx_w), .scroll_y_raw(vregs0_scrolly_w),
@@ -475,7 +476,8 @@ module mcatadv_top (
                         .USE_LINE_BUFFER(1'b1), .ENABLE_FETCH(1'b1),
                         .HALF_RATE_FETCH(1'b1), .FORCE_GLOBAL_SCROLL(1'b1)) u_tile1 (
     .clk_sys(clk), .rst(sys_rst),
-    .line_start_pulse(line_start_pulse), .vblank_pulse(frame_start_pulse),
+    .line_start_pulse(line_start_pulse), .frame_start_pulse(frame_start_pulse),
+    .prefetch_pulse(tile_prefetch_pulse),
     .vram_rd_addr(vram1_rd_addr_w), .vram_rd_data(vram1_rd_data_w),
     .pal_bank(vregs1_bank_w),
     .scroll_x_raw(vregs1_scrollx_w), .scroll_y_raw(vregs1_scrolly_w),
@@ -503,6 +505,7 @@ module mcatadv_top (
 
   // ---- sprite renderer (dedicated CRAM1) ----
   wire [23:0] spr_rgb;
+  wire [1:0]  spr_pri;
   wire        spr_opaque;
   mcatadv_sprite_render #(.H_ACT(320), .V_ACT(224), .GFX_LOCAL_BASE(23'h000000)) u_sprite (
     .clk_sys(clk), .rst(sys_rst),
@@ -516,7 +519,7 @@ module mcatadv_top (
     .spr_fetch_busy(spr_fetch_busy),
     .pal_rd_addr(pal2_rd_addr_w), .pal_rd_data(pal2_rd_data_w),
     .clk_pix(clk_pix), .disp_col(disp_col), .disp_row(disp_row),
-    .disp_rgb(spr_rgb), .disp_opaque(spr_opaque),
+    .disp_rgb(spr_rgb), .disp_pri(spr_pri), .disp_opaque(spr_opaque),
     .dbg_copy_count(dbg_spr_copy_count), .dbg_entries_found(dbg_spr_entries_found),
     .dbg_heartbeat(dbg_spr_heartbeat),
     .dbg_last_entry_w0(dbg_spr_last_w0), .dbg_last_entry_w1(dbg_spr_last_w1),
@@ -529,19 +532,12 @@ module mcatadv_top (
     .dbg_budget_skip_count(dbg_spr_budget_skip_count)
   );
 
-  // Real priority compositing, matching MAME's screen_update() loop order: for each
-  // priority level 0-3, tilemap0 is drawn then tilemap1 on top (painter's algorithm) --
-  // so on an exact priority tie tile1 wins, and otherwise whichever tile has the
-  // higher priority value wins, with pen-0 (transparent) pixels never drawn over
-  // whatever's underneath. Sprites unconditionally win over the tile composite (v1
-  // simplification -- see mcatadv_sprite_render.sv's header comment on why the exact
-  // per-pixel tilemap-priority-vs-sprite comparison is deferred). Backdrop (all three
-  // transparent) is black.
-  wire [23:0] tile_composite_rgb =
-    tile1_opaque && (tile0_pri <= tile1_pri || !tile0_opaque) ? tile1_rgb :
-    tile0_opaque                                              ? tile0_rgb :
-                                                                  24'h000000;
-  assign disp_rgb = spr_opaque ? spr_rgb : tile_composite_rgb;
+  mcatadv_compositor u_compositor (
+    .tile0_rgb(tile0_rgb), .tile0_pri(tile0_pri), .tile0_opaque(tile0_opaque),
+    .tile1_rgb(tile1_rgb), .tile1_pri(tile1_pri), .tile1_opaque(tile1_opaque),
+    .spr_rgb(spr_rgb), .spr_pri(spr_pri), .spr_opaque(spr_opaque),
+    .rgb(disp_rgb)
+  );
 
   // ---- debug: latch address on every completed program-space read fetch ----
   // 68000 function codes: FC2,FC1,FC0 = 010 (user program) or 110 (supervisor

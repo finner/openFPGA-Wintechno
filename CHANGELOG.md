@@ -1,5 +1,23 @@
 # Magical Cat Adventure / Catt — Analogue Pocket
 
+## 0.3.1 — 2026-12-21
+
+Fixes the brief graphical glitch at the start of level 1. **No ROM rebuild is needed when upgrading from 0.3.0.**
+
+### Changes since 0.3.0
+
+- Both tile layers now finish the first scanline before active video starts, and they keep scroll and palette values stable for the frame. This removes the flash at the beginning of level 1.
+- Sprites now use their own priority against the tile layers, matching the arcade order more closely. A sprite hidden by a higher-priority tile no longer stays painted on top.
+- Added a video check for tile and sprite priority, scene changes, and recovery after a late graphics read.
+
+### Known issues
+
+Later in level 1, a busy scene can still show a rectangular block of sprite fragments. Tile rowscroll and rowselect still use the global scroll values.
+
+### Install
+
+Extract `finn2k1.MCatAdv_0.3.1_20261221.zip` to the root of the Pocket SD card, merging `Cores/`, `Platforms/` and `Assets/`. Switch cores or power-cycle the Pocket to reload the bitstream. Game ROMs are not included. See the [ROM setup guide](https://github.com/finner/openFPGA-Wintechno/blob/v0.3.1/docs/ROMSETS.md) for first-time installation.
+
 ## 0.3.0 — 2026-12-21
 
 First stable release. Sound effects are back on Pocket. **No ROM rebuild is needed when upgrading from beta.27.**

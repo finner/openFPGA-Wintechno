@@ -1,7 +1,8 @@
 # Supported ROM sets — Magical Cat Adventure core
 
-**0.3.0** restores sound effects on Pocket. The sound-driver simulation also
-passes with all three packed images. Existing beta.27 ROMs are compatible.
+**0.3.1** fixes the brief glitch at the start of level 1. **0.3.0** restored
+sound effects on Pocket. The sound-driver simulation also passes with all
+three packed images. Existing 0.3.0 and beta.27 ROMs are compatible.
 
 ## Quick reference
 
@@ -68,7 +69,7 @@ Sprite pair 3 and bg1 use parent `mca-u86e/u87e` and `mca-u60/61/100`.
 | In-level gameplay | OK — movement, enemies, scoring |
 | FM music | OK |
 | Sound effects | Restored in 0.3.0, including sampled and FM effects |
-| Graphics | Brief **instant glitch** at the very start of level 1 (all three); may recur later in the game — under investigation |
+| Graphics | Level 1 opening glitch fixed in 0.3.1. A busy scene later in level 1 can still show sprite fragments |
 
 ## Install paths on SD card
 

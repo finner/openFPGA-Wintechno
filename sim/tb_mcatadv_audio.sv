@@ -223,7 +223,8 @@ module tb_mcatadv_audio;
 endmodule
 
 // Check the actual renderer separately from the worst-case bus load above.
-// Two adjacent 16x16 sprites, the second flipped, must each read four words.
+// Two adjacent sprites (second flipped) and a third behind the first.
+// A higher tile priority on the third must not override sprite masking.
 module check_sprite_window(input bit clk, ym, rst, input int line_time);
   wire [13:0] src;
   logic [15:0] word_in;
@@ -234,6 +235,7 @@ module check_sprite_window(input bit clk, ym, rst, input int line_time);
   int lines, reads, latency;
   bit [9:0] col, row;
   wire opaque;
+  wire [1:0] pri;
   wire [23:0] rgb;
   bit checked;
   mcatadv_sprite_render renderer (
@@ -244,7 +246,7 @@ module check_sprite_window(input bit clk, ym, rst, input int line_time);
     .gfx_rd_req(req), .gfx_rd_addr(addr), .spr_fetch_busy(busy),
     .gfx_rd_data(16'h1234), .gfx_rd_ack(latency == 1),
     .pal_rd_data(lines<=15 ? 16'h7c1f : 16'h03e0), .disp_col(col), .disp_row(row),
-    .disp_rgb(rgb), .disp_opaque(opaque),
+    .disp_rgb(rgb), .disp_pri(pri), .disp_opaque(opaque),
     .dbg_heartbeat(pixels)
   );
   initial begin
@@ -252,11 +254,11 @@ module check_sprite_window(input bit clk, ym, rst, input int line_time);
       wait(lines == 15 + 2*y);
       @(negedge ym);
       row = y;
-      // Column zero clocks the synchronized ready bank into the line latch.
-      repeat(3) @(negedge ym);
       for (int x=0; x<=320; x++) begin
         col = x;
         @(negedge ym);
+        if (pri !== (x<16 ? 1 : x<32 ? 2 : 0))
+          $fatal(1,"sprite priority %0d,%0d: %0d",x,y,pri);
         if (opaque !== (x<32) || rgb !== (x>=32 ? 0 : y ? 24'hff0000 : 24'h00ffff))
           $fatal(1,"sprite pixel %0d,%0d: opaque=%b rgb=%h",x,y,opaque,rgb);
       end
@@ -267,11 +269,14 @@ module check_sprite_window(input bit clk, ym, rst, input int line_time);
   always @(posedge clk) if (!rst) begin
     blank <= 0;
     case (src)
-      8188,8189: word_in <= 1;
-      8190,8191,8187: word_in <= 16'h1000;
-      8184: word_in <= 16'h0080;
+      8188: word_in <= 16'h4001;
+      8189: word_in <= 1;
+      8190,8191,8187,8182,8183: word_in <= 16'h1000;
+      8184: word_in <= 16'h8080;
       8185: word_in <= 2;
       8186: word_in <= 16'h1010;
+      8180: word_in <= 16'hc000;
+      8181: word_in <= 3;
       default: word_in <= 0;
     endcase
     if (!line_time) lines++;
@@ -280,12 +285,12 @@ module check_sprite_window(input bit clk, ym, rst, input int line_time);
     if (latency) latency <= latency - 1;
     if (req) begin
       if (!busy || latency || line_time < 320 ||
-          addr != (reads%8 < 4 ? 'h80 : 'h100) + 2*(reads%4) + 8*(reads/8))
+          addr != (1+(reads%12)/4)*'h80 + 2*(reads%4) + 8*(reads/12))
         $fatal(1, "unexpected sprite fetch: %h, read %d",addr,reads);
       latency <= 30;
       reads++;
     end
-    if (lines == 15 && !line_time && (reads != 8 || pixels != 32))
+    if (lines == 15 && !line_time && (reads != 12 || pixels != 32))
       $fatal(1,"sprite deadline: reads %d, pixels %d",reads,pixels);
   end
 endmodule

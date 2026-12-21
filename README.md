@@ -2,9 +2,9 @@
 
 Analogue Pocket core for Wintechno **LINDA** hardware — *Magical Cat Adventure* / *Catt* (1993). Reference: [MAME `mcatadv.cpp`](https://github.com/mamedev/mame/blob/master/src/mame/misc/mcatadv.cpp).
 
-**Stable release:** [0.3.0](https://github.com/finner/openFPGA-Wintechno/releases/tag/v0.3.0) (2026-12-21) · [Changelog](CHANGELOG.md)
+**Stable release:** [0.3.1](https://github.com/finner/openFPGA-Wintechno/releases/tag/v0.3.1) (2026-12-21) · [Changelog](CHANGELOG.md)
 
-Sound effects are restored. Upgrading from beta.27 does not require rebuilding your ROMs.
+The level 1 opening glitch is fixed, and sound effects are restored. Upgrading from 0.3.0 or beta.27 does not require rebuilding your ROMs.
 
 ## Supported games
 
@@ -37,9 +37,8 @@ python3 scripts/build_mcatadv_roms.py
 
 ### Known issues
 
-- **Level 1 opening glitch** — brief instant graphical corruption at the very start of level 1 on World, Japan, and Catt; may appear elsewhere later
-- Occasional tile/sprite glitches under heavy mid-level load (linebuf deadline / sprite budget)
-- Tile vs sprite priority is simplified vs MAME
+- Later in level 1, a busy scene can still show a rectangular block of sprite fragments
+- Tile rowscroll and rowselect still use the global scroll values
 
 ### Audio and regression tests
 
@@ -52,6 +51,9 @@ SSG and mixer saturation without game ROMs.
 `game.rom` in `dist/Assets/mcatadv/finn2k1.MCatAdv/` (or pass
 `+rom=/path/to/image.rom`). It boots the T80 and checks that real sound
 commands read bank 4 and produce both sampled and FM effects.
+
+`bash sim/test_video.sh` checks tile and sprite priority, frame-to-frame
+scene changes, and recovery after a late graphics read.
 
 ## Hardware
 
@@ -75,7 +77,7 @@ Output: `dist/Cores/finn2k1.MCatAdv/bitstream.rbf_r`
 
 ## Install
 
-**Release zip** (recommended): download [`finn2k1.MCatAdv_0.3.0_20261221.zip`](https://github.com/finner/openFPGA-Wintechno/releases/download/v0.3.0/finn2k1.MCatAdv_0.3.0_20261221.zip) and unzip onto the **root** of the Pocket SD card (merge `Cores/`, `Platforms/`, `Assets/`). Keep your existing packed ROMs under `Assets/mcatadv/finn2k1.MCatAdv/` or add them as described below.
+**Release zip** (recommended): download [`finn2k1.MCatAdv_0.3.1_20261221.zip`](https://github.com/finner/openFPGA-Wintechno/releases/download/v0.3.1/finn2k1.MCatAdv_0.3.1_20261221.zip) and unzip onto the **root** of the Pocket SD card (merge `Cores/`, `Platforms/`, `Assets/`). Keep your existing packed ROMs under `Assets/mcatadv/finn2k1.MCatAdv/` or add them as described below.
 
 Or copy from a local build:
 

@@ -657,6 +657,7 @@ mcatadv_top u_mcatadv (
   .sdram_por(rst_por),
   .prog_dl_wr(prog_dl_wr), .prog_dl_addr(prog_dl_addr), .prog_dl_data(prog_dl_data),
   .vblank_pulse(vblank_pulse), .frame_start_pulse(frame_start_pulse),
+  .tile_prefetch_pulse(tile_prefetch_pulse),
   .gfx_rd_req(gfx_rd_req), .gfx_rd_addr(gfx_rd_addr),
   .gfx_rd_data(gfx_rd_data), .gfx_rd_ack(gfx_rd_ack),
   .spr_gfx_rd_req(spr_gfx_rd_req), .spr_gfx_rd_addr(spr_gfx_rd_addr),
@@ -799,20 +800,16 @@ reg vblank_start_sys_d;
 always @(posedge clk_sys) vblank_start_sys_d <= vblank_start_sys;
 wire vblank_pulse = vblank_start_sys & ~vblank_start_sys_d;
 
-// ---- frame-start pulse (vc==0, the true first line of active video) -- separate
-// from vblank_pulse above on purpose. mcatadv_tile_render's shadow fetch_line counter
-// resets on whichever pulse mcatadv_top feeds it and then free-runs off every
-// subsequent line_start_pulse, INCLUDING the ones during blanking (line_start_pulse
-// fires every real scanline, blanking or not). Resetting it at vblank_pulse (vc==V_ACT,
-// the START of blanking) meant it had already counted up through the entire
-// V_FP+V_SYNC+V_BP blanking region (65 lines here) by the time active video actually
-// resumed at vc==0 -- so it began each frame already offset by 65 rows, not 0. Real
-// hardware symptom: a band of tile content appearing near the TOP of the screen
-// (whatever was really at VRAM row ~65) instead of wherever it actually belongs,
-// while the genuinely-blank rows elsewhere rendered correctly as black. The CPU's own
-// vblank IRQ (immediately above) is intentionally left alone -- vc==V_ACT is the
-// textbook-correct moment for that, this bug was specific to the renderer's own line
-// resync needing the ACTIVE-region start instead.
+// Give the CPU most of vblank to update the scene, then reserve two
+// scanlines for the two CRAM0 clients to finish row 0 before active video.
+wire tile_prefetch_pix = (hc == 0) && (vc == V_TOTAL - 2);
+wire tile_prefetch_sys;
+synch_3 tile_prefetch_cdc (tile_prefetch_pix, tile_prefetch_sys, clk_sys);
+reg tile_prefetch_sys_d;
+always @(posedge clk_sys) tile_prefetch_sys_d <= tile_prefetch_sys;
+wire tile_prefetch_pulse = tile_prefetch_sys & ~tile_prefetch_sys_d;
+
+// The active-frame anchor remains separate from both prefetch and CPU IRQ.
 wire frame_start_pix = (hc == 10'd0) && (vc == 10'd0);
 wire frame_start_sys;
 synch_3 frame_start_cdc (frame_start_pix, frame_start_sys, clk_sys);

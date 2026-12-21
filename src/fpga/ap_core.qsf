@@ -775,6 +775,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_mem.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_dpram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_tile_render.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_sprite_render.sv
+set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_compositor.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/mcatadv/mcatadv_sound.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/sdram/sdram_stock.sv
 set_global_assignment -name SYSTEMVERILOG_FILE core/rtl/sdram/yunit_sdram_adapter.sv
